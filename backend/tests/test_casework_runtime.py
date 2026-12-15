@@ -222,6 +222,7 @@ def test_case_catalog_detects_stale_binding_and_upgrades_neighbouring_cases_inde
     frozen = db.get("workflow_versions", first + ":1")
 
     with TestClient(application()) as client:
+
         def catalog_status():
             response = client.get("/api/v2/casework/catalog", params={"project_id": pid})
             assert response.status_code == 200

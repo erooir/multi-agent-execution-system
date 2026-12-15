@@ -32,19 +32,16 @@ test("同名项目区分、改名保存和项目范围保持", async ({ page }) 
   expect(asset.ok()).toBeTruthy();
   await page.reload();
 
-  await expect(group(page, first.id)).toHaveText(
-    `${name} · ${first.id.slice(0, 8)}`,
-  );
-  await expect(group(page, second.id)).toHaveText(
-    `${name} · ${second.id.slice(0, 8)}`,
-  );
+  const firstLabel = group(page, first.id).locator("span");
+  const secondLabel = group(page, second.id).locator("span");
+  const firstName = `${name} · ${first.id.slice(0, 8)}`;
+  await expect(firstLabel).toHaveText(firstName);
+  await expect(secondLabel).toHaveText(`${name} · ${second.id.slice(0, 8)}`);
   await group(page, first.id).click();
 
   // The question portal uses the same disambiguation without exposing project data.
   await page.goto("/");
-  await expect(group(page, first.id)).toHaveText(
-    `${name} · ${first.id.slice(0, 8)}`,
-  );
+  await expect(firstLabel).toHaveText(firstName);
   await page.goto("/manage");
   await group(page, first.id).click();
   await workspacePage(page, "设置");
@@ -57,18 +54,20 @@ test("同名项目区分、改名保存和项目范围保持", async ({ page }) 
   await expect(dialog.getByLabel("项目名称")).toHaveValue(name);
   await dialog.getByLabel("项目名称").fill("取消的名称");
   await dialog.getByRole("button", { name: "取消", exact: true }).click();
-  await expect(group(page, first.id)).toContainText(name);
+  await expect(firstLabel).toHaveText(firstName);
   await row.getByRole("button", { name: "改名", exact: true }).click();
   const renamed = `已改名-${Date.now()}`;
   await dialog.getByLabel("项目名称").fill(renamed);
   await dialog.getByRole("button", { name: "保存", exact: true }).click();
   await expect(dialog).not.toBeVisible();
   await expect(currentGroup(page)).toHaveAttribute("data-project-id", first.id);
-  await expect(group(page, first.id)).toHaveText(renamed);
-  await expect(group(page, second.id)).toHaveText(name);
-  await expect(currentGroup(page)).toContainText(renamed);
+  await expect(firstLabel).toHaveText(renamed);
+  await expect(secondLabel).toHaveText(name);
+  await expect(currentGroup(page).locator(".wb-current-project")).toHaveText(
+    "当前",
+  );
   await page.reload();
-  await expect(group(page, first.id)).toHaveText(renamed);
+  await expect(firstLabel).toHaveText(renamed);
   await group(page, first.id).click();
   await workspacePage(page, "我的资料");
   await expect(

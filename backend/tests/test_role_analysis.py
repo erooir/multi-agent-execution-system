@@ -58,7 +58,10 @@ def test_annotation_audits_use_frozen_identifiers_scoped_to_each_row_type(case):
     plans = role_analysis.requests(case, [src], parsed)
     assert plans == [
         ("table.audit_keys", {"source_id": src["id"], "key_fields": ["frame_id"], "where": {"kind": "zone"}}),
-        ("table.audit_keys", {"source_id": src["id"], "key_fields": ["image_id"], "where": {"kind": "image"}}),
+        (
+            "table.audit_keys",
+            {"source_id": src["id"], "key_fields": ["image_id"], "where": {"kind": "image"}},
+        ),
     ]
     _, results = checks(case, src, candidate={"products": {}})
     _, out, compared = results[0]
@@ -68,9 +71,15 @@ def test_annotation_audits_use_frozen_identifiers_scoped_to_each_row_type(case):
     _, args = plans[0]
     operation = next(o for o in TOOLS if o.id == "table.audit_keys")
     with pytest.raises(ValueError, match="does not exist"):
-        operation.execute(lambda _: {**src, "prepared_records": parsed}, operation.schema.model_validate({
-            **args, "key_fields": ["frame_id", "zone", "feature"],
-        }))
+        operation.execute(
+            lambda _: {**src, "prepared_records": parsed},
+            operation.schema.model_validate(
+                {
+                    **args,
+                    "key_fields": ["frame_id", "zone", "feature"],
+                }
+            ),
+        )
 
 
 def test_annotation_keys_require_a_readable_source_and_real_bounded_identifier():

@@ -2,7 +2,7 @@ import { currentGroup } from "./workspace-navigation";
 import { test, expect } from "@playwright/test";
 import { adminSession } from "./admin-session";
 
-test("普通用户只提交一个问题，平台在已有资料上自动构建流程并交付答复", async ({
+test("普通用户可从统一入口提交任务，原有问答 API 仍能依据项目资料交付答复", async ({
   page,
   browser,
   baseURL,
@@ -38,7 +38,7 @@ test("普通用户只提交一个问题，平台在已有资料上自动构建�
     ).toBeTruthy();
     for (const [name, content] of [
       [
-        "北极九月海冰年度观测",
+        "G03 北极九月海冰年度观测",
         [
           {
             kind: "policy",
@@ -87,24 +87,66 @@ test("普通用户只提交一个问题，平台在已有资料上自动构建�
     );
     await expect(page.getByRole("link", { name: "管理工作台" })).toHaveCount(0);
     const question =
-      "2004 年北极 9 月海冰范围比 2000 至 2002 年平均少多少？在这五年中排第几？";
-    await page.getByLabel("你的问题").fill(question);
-    const posted = page.waitForRequest(
-      (q) => q.method() === "POST" && q.url().endsWith("/api/v2/questions"),
+      "请复算北半球 9 月海冰范围，2004 年比 2000 至 2002 年基线平均少多少？在这五年中排名第几？";
+    // The unified portal submits task cases, including at the old /questions URL.
+    await page.getByLabel("任务目标").fill(question);
+    await page.getByText("执行设置", { exact: true }).click();
+    await page.getByLabel("处理方式").selectOption("local");
+    const posted = page.waitForResponse(
+      (r) =>
+        r.request().method() === "POST" &&
+        r.url().endsWith("/api/v2/task-cases"),
     );
-    await page.getByRole("button", { name: "提交问题" }).click();
-    expect(Object.keys((await posted).postDataJSON()).sort()).toEqual([
-      "idempotency_key",
-      "project_id",
-      "question",
-    ]);
-    const answer = page.getByRole("region", { name: "问题答复" });
-    await expect(answer.getByRole("status")).toHaveText("已完成", {
-      timeout: 60_000,
+    await page.getByRole("button", { name: "创建任务", exact: true }).click();
+    const created = await posted;
+    expect(created.status()).toBe(201);
+    expect(created.request().postDataJSON()).toEqual({
+      project_id: project.id,
+      goal: question,
+      output_requirements: "",
+      mode: "local",
+      max_cost_cny: 2,
+      public_egress_authorized: false,
+      idempotency_key: expect.any(String),
     });
-    await expect(answer).toContainText(
+    const goal = page.locator(".taskcase-goal").filter({ hasText: question });
+    await expect(goal).toBeVisible();
+    const outcomeUrl =
+      "/api/v2/task-cases/" + (await created.json()).id + "/outcome";
+    await expect
+      .poll(
+        async () => (await (await page.request.get(outcomeUrl)).json()).status,
+        { timeout: 60_000 },
+      )
+      .toBe("succeeded");
+    const outcome = await (await page.request.get(outcomeUrl)).json();
+    expect(outcome.result.citations.length).toBeGreaterThan(0);
+    expect(outcome.result.answer).not.toContain("办公用品");
+    await page.reload();
+    await expect(goal).toBeVisible();
+    await expect(page.locator(".taskcase-result")).toContainText(
+      outcome.result.answer.slice(0, 15),
+    );
+
+    // Keep exercising the separate question contract without a management session.
+    const submitted = await page.request.post("/api/v2/questions", {
+      data: {
+        project_id: project.id,
+        question,
+        idempotency_key: "ask-" + stamp,
+      },
+    });
+    expect(submitted.status()).toBe(202);
+    const questionUrl = "/api/v2/questions/" + (await submitted.json()).id;
+    await expect
+      .poll(
+        async () => (await (await page.request.get(questionUrl)).json()).status,
+        { timeout: 60_000 },
+      )
+      .toBe("succeeded");
+    const answer = await (await page.request.get(questionUrl)).json();
+    expect(answer.answer).toMatch(
       /(3|三).*?(平方|km|公里)|(少|低|差).*?(3|三)/,
-      { timeout: 60_000 },
     );
     const own = await (
       await page.request.get("/api/v2/questions?project_id=" + project.id)
@@ -116,8 +158,7 @@ test("普通用户只提交一个问题，平台在已有资料上自动构建�
     expect(summary.status).toBe("succeeded");
     expect(summary.citations.length).toBeGreaterThan(0);
     expect(summary.answer).not.toContain("办公用品");
-    await page.reload();
-    await expect(answer).toContainText(summary.answer.slice(0, 15));
+    expect(summary.answer).toBe(answer.answer);
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth,
@@ -127,7 +168,8 @@ test("普通用户只提交一个问题，平台在已有资料上自动构建�
       calls.every(
         (path) =>
           path === "/api/v2/question-projects" ||
-          path.startsWith("/api/v2/questions"),
+          path === "/api/v2/task-cases" ||
+          path.startsWith("/api/v2/task-cases/"),
       ),
     ).toBeTruthy();
     for (const path of [
@@ -140,7 +182,7 @@ test("普通用户只提交一个问题，平台在已有资料上自动构建�
       expect((await page.request.get("/api/v2/" + path)).status()).toBe(403);
     await page.goto("/manage");
     await expect(page).toHaveURL(new URL("/", baseURL).href);
-    await expect(page.getByLabel("任务目标")).toBeVisible();
+    await expect(goal).toBeVisible();
   } finally {
     await manager.close();
   }

@@ -56,9 +56,18 @@ asyncio_mode = "auto"
 [tool.ruff]
 line-length = 110
 
-# Existing case snapshots pin these two deployed modules by their UTF-8 source.
+# The v1 profile, executor and edition digests include the source text.
+# Regression tests pin these specific deployed modules. Keep linting them.
 [tool.ruff.format]
-exclude = ["backend/app/casework/edition_runtime.py", "backend/app/casework/edition_audit.py"]
+exclude = [
+    "backend/app/casework/edition_runtime.py",
+    "backend/app/casework/edition_audit.py",
+    "backend/app/casework/document_audit.py",
+    "backend/app/casework/executors/base.py",
+    "backend/app/casework/geo_cases.py",
+    "backend/app/casework/role_analysis.py",
+    "backend/app/casework/roles.py",
+]
 
 [tool.ruff.lint.per-file-ignores]
 "backend/app/casework/edition_audit.py" = ["I001", "SIM102"]

@@ -256,5 +256,4 @@ INTENTS = {
         "珊瑚|白化|热压力|HotSpot|DHW|coral|bleaching|NOAA",
         "珊瑚|白化|热压力|DHW|HotSpot|礁区|NOAA",
     ),
-
 }

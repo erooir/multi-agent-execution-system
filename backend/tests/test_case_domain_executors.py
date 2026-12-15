@@ -1,6 +1,8 @@
 import ast
+import hashlib
 import json
 from collections import defaultdict
+from pathlib import Path
 
 import httpx
 import pytest
@@ -18,6 +20,21 @@ from backend.tests.test_casework_geo_samples import samples as geo_samples
 from backend.tests.test_v2_platform import ADMIN, asset, project, run, task_body
 
 db = fixtures.db
+
+
+def test_deployed_v1_snapshot_sources():
+    # Source text forms part of the legacy task digest, even for whitespace-only edits.
+    root = Path(__file__).resolve().parents[1] / "app" / "casework"
+    shipped = {
+        "document_audit.py": "caec1d91d1dc97dce5e0978e3bfcb8295cfc2371a4e827f3e6644a1c89deee8a",
+        "executors/base.py": "738bcc41096ee714809ccd6957bacb5a4393fedb8ccbd4de32b40a21421b6e58",
+        "geo_cases.py": "e07cf377b7c646b83f0feb4eff0f00ff1aea8610fb03812536b4c852482a4fc4",
+        "role_analysis.py": "785f1a3dc45633ed30a1b9118e069d378430d3ba002ead0ab86d066cd715f3f7",
+        "roles.py": "6572969448b5a5263a179516e803b52c8ffbf6f01bf52ba2c7897f15847f4bc7",
+    }
+    for name, expected in shipped.items():
+        source = (root / name).read_text(encoding="utf-8")
+        assert hashlib.sha256(source.encode()).hexdigest() == expected, name
 
 
 def _artifact(value):
@@ -381,10 +398,15 @@ async def test_model_selects_supplementary_tool_and_result_reaches_review(db, tm
                     projection = ast.literal_eval(raw)
                 option = projection["data"]["statistical_cross_checks"][0]
                 assert option["arguments"] == {
-                    "source_id": refs[0], "key_fields": ["frame_id"], "where": {"kind": "driver_zone"},
+                    "source_id": refs[0],
+                    "key_fields": ["frame_id"],
+                    "where": {"kind": "driver_zone"},
                 }
                 prompt = next(msg["content"] for msg in rounds[-1]["messages"] if msg["role"] == "user")
-                assert json.loads(prompt)["statistical_cross_checks"] == projection["data"]["statistical_cross_checks"]
+                assert (
+                    json.loads(prompt)["statistical_cross_checks"]
+                    == projection["data"]["statistical_cross_checks"]
+                )
                 return option["tool"], option["arguments"]
             return "audit_keys", {"source_id": refs[0], "key_fields": ["image_id"]}
         return None

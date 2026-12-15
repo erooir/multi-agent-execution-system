@@ -32,8 +32,21 @@ test("工具目录检索与技能依赖可追到发布智能体，试用与只�
   ).toBeTruthy();
   await openTools(page, p.id);
   const details = page.getByRole("region", { name: "所选目录条目" });
-  await page.getByLabel("工具分类").selectOption("mcp");
-  await expect(details).toContainText("已登记 MCP 服务");
+  // MCP tools are listed under their registered connector, outside the toolbox.
+  const category = page.getByLabel("工具分类");
+  await expect(category).toBeVisible();
+  await expect(category.locator('option[value="mcp"]')).toHaveCount(0);
+  await workspacePage(page, "连接器");
+  await page.locator(".hub-card").filter({ hasText: "项目表格服务" }).click();
+  const connector = page.getByRole("dialog", {
+    name: "项目表格服务",
+    exact: true,
+  });
+  await expect(connector).toContainText("MCP 分组与统计");
+  await connector.getByRole("button", { name: "关闭", exact: true }).click();
+  await workspacePage(page, "工具箱");
+  await category.selectOption("sources");
+  await expect(details).toContainText("通用资料");
   await page.getByLabel("搜索工具或技能（Skill）").fill("baseline_anomaly");
   await expect(page.getByRole("heading", { name: "没有匹配项" })).toBeVisible();
   await page.getByRole("button", { name: "清除筛选" }).click();
