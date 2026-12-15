@@ -245,6 +245,75 @@ def test_auth_endpoints_reject_cross_origin(identity_app, endpoint):
         assert response.status_code == 403
 
 
+def test_configured_allowed_browser_origin_permits_exact_lan_http_and_keeps_csrf_checks(
+    identity_app, monkeypatch
+):
+    app, _ = identity_app
+    monkeypatch.setenv("HANGZHI_ALLOWED_ORIGINS", "http://10.20.30.40:8080")
+    with TestClient(app) as client:
+        ok = client.post(
+            "/api/auth/login",
+            json={"username": "admin", "password": "synthetic-admin-password"},
+            headers={"Origin": "http://10.20.30.40:8080", "Sec-Fetch-Site": "same-origin"},
+        )
+        assert ok.status_code == 200, ok.text
+        assert "; secure" not in ok.headers["set-cookie"].lower()
+
+        for headers in (
+            {"Origin": "http://10.20.30.40:8081", "Sec-Fetch-Site": "same-origin"},
+            {"Origin": "https://10.20.30.40:8080", "Sec-Fetch-Site": "same-origin"},
+            {"Origin": "http://10.20.30.40:8080", "Sec-Fetch-Site": "cross-site"},
+            {"Origin": "https://evil.example", "Sec-Fetch-Site": "same-origin"},
+        ):
+            blocked = client.post(
+                "/api/auth/logout",
+                headers=headers,
+            )
+            assert blocked.status_code == 403
+            assert blocked.json()["detail"] == "不允许跨站修改请求"
+
+        done = client.post(
+            "/api/auth/logout",
+            headers={"Origin": "http://10.20.30.40:8080", "Sec-Fetch-Site": "same-origin"},
+        )
+        assert done.status_code == 200
+
+
+def test_main_app_trusted_host_honors_allowed_browser_origins(tmp_path):
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("HANGZHI_", "WORKBENCH_", "DEEPSEEK_"))}
+    env.update(
+        WORKBENCH_DATA_DIR=str(tmp_path / "data"),
+        HANGZHI_DATABASE_URL=f"sqlite:///{(tmp_path / 'platform.sqlite3').as_posix()}",
+        HANGZHI_BUDGET_LEDGER_PATH=str(tmp_path / "budget.sqlite3"),
+        HANGZHI_ADMIN_PASSWORD="synthetic-admin-password",
+        HANGZHI_OFFLINE="true",
+        HANGZHI_ALLOWED_ORIGINS="http://10.20.30.40:8080",
+        PYTHON_DOTENV_DISABLED="1",
+    )
+    code = (
+        "from fastapi.testclient import TestClient;"
+        "from backend.app.main import app;"
+        "client = TestClient(app);"
+        "assert client.get('/api/v2/health', headers={'Host': '10.20.30.40:8080'}).status_code == 200;"
+        "assert client.get('/api/v2/health', headers={'Host': 'evil.example'}).status_code == 400;"
+        "ok = client.post('/api/auth/login', json={'username':'admin','password':'synthetic-admin-password'},"
+        " headers={'Host':'10.20.30.40:8080','Origin':'http://10.20.30.40:8080','Sec-Fetch-Site':'same-origin'});"
+        "assert ok.status_code == 200, ok.text;"
+        "bad = client.post('/api/auth/logout', headers={'Host':'10.20.30.40:8080','Origin':'http://10.20.30.40:9999'});"
+        "assert bad.status_code == 403;"
+        "print('OK')"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=os.getcwd(),
+        env=env,
+        check=True,
+        text=True,
+        capture_output=True,
+    )
+    assert result.stdout.strip() == "OK"
+
+
 def test_login_and_registration_rate_limits(identity_app):
     app, database = identity_app
     with TestClient(app) as client:

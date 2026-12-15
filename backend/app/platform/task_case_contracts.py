@@ -76,7 +76,7 @@ class IngestTokenInput(Contract):
 
 
 class AnalyzedDataRequirement(Contract):
-    id: str = Field(min_length=1, max_length=80, pattern=r"^[a-zA-Z][a-zA-Z0-9_-]*$")
+    id: str = Field(pattern=r"^[a-zA-Z][a-zA-Z0-9_-]{0,79}$")
     title: str = Field(min_length=1, max_length=100)
     required: bool = True
     description: str = Field(min_length=1, max_length=1500)

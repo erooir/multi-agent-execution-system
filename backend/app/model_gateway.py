@@ -1007,10 +1007,17 @@ class ModelGateway:
             model = self._client_model(
                 transport, api_key, http_client, max_tokens, json_mode and not (upstream and output_schema)
             )
+            system_message = system or "你是严谨的研究助手。仅使用提供的资料，区分事实、推断和信息缺口。"
+            if upstream is None and output_schema is not None and purpose.startswith("edition_"):
+                from agno.utils.prompts import get_json_output_prompt
+
+                system_message += "\n\n" + get_json_output_prompt(output_schema)
+                if purpose.endswith("_prepare"):
+                    system_message += "\n研究步骤约100至150个汉字。evidence_ids 只列实际证据编号。"
             agent = Agent(
                 name=f"workbench-{purpose}",
                 model=model,
-                system_message=system or "你是严谨的研究助手。仅使用提供的资料，区分事实、推断和信息缺口。",
+                system_message=system_message,
                 telemetry=False,
                 markdown=not json_mode,
                 retries=0,

@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { Upload } from "lucide-react";
 import { api } from "./api";
+import { randomId } from "./domain";
 import type { Item, Mutation } from "./types";
 import { Field, FormModal } from "./ui";
 
@@ -63,7 +64,7 @@ function UploadForm({
 }: Props & { onClose: () => void }) {
   const input = useRef<HTMLInputElement>(null);
   const [extension, setExtension] = useState("");
-  const [sourceId] = useState(() => "upload-" + crypto.randomUUID());
+  const [sourceId] = useState(() => "upload-" + randomId());
 
   async function upload() {
     const field = input.current;

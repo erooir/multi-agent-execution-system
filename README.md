@@ -6,13 +6,13 @@
 
 ## 本机启动
 
-连接已部署的 A100 Qwen3.8 模型：本地复制 `.env.example` 为 `.env`、填入 API 密钥并保持 SSH 隧道运行，然后正常启动项目。启动脚本自动读取配置，见[最小运行说明](docs/MODEL_API.md)。
+主分支默认使用 DeepSeek V4.1 Flash（`deepseek-flash`）。在服务端设置 `DEEPSEEK_API_KEY_ZX`，保留原预算账本。已有千问配置的 Windows 演示机可使用 `-DeepSeek` 在本次启动切换模型。配置方式见[模型运行说明](docs/MODEL_API.md)。
 
-正式入口使用自托管 Agno AgentOS、达梦 DM8 和独立 Worker。已配置的 Windows 开发机运行以下命令，然后访问 [本机工作台](http://127.0.0.1:8000)。配置 `.env` 后使用自部署模型；未配置内网模型时沿用受控云调用、原身份和累计模型账本。资料授权与模型访问仍由统一网关检查。
+正式入口使用自托管 Agno AgentOS、达梦 DM8 和独立 Worker。已配置的 Windows 开发机运行以下命令，然后访问 [本机工作台](http://127.0.0.1:8000)。资料授权与模型访问由统一网关检查。
 
 ```powershell
 ./scripts/start_dm8_dev.ps1
-./scripts/start.ps1 -SkipBuild
+./scripts/start.ps1 -SkipBuild -DeepSeek
 ```
 
 后续隔离部署执行 `./scripts/start.ps1 -SkipBuild -Offline`，也可由部署环境指定 `HANGZHI_OFFLINE=true`。切换时先停 API 和 Worker，再按目标策略启动。已在环境中设置离线时，可显式用 `-Offline:$false` 启动受控云模式。界面右上角显示实际生效策略。

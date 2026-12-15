@@ -8,12 +8,13 @@ from ..platform import service as s
 from ..platform.tool_registry import digest
 
 EDITION = "public-casework-v1"
+AUDIT_POLICY = "edition-audit-v2"
 STAGES = ("prepare", "analyze", "review")
 NAMES = {"prepare": "原始资料核对", "analyze": "专题分析", "review": "独立证据审核"}
 
 
-@lru_cache(maxsize=32)
-def implementation(code):
+@lru_cache(maxsize=64)
+def implementation(code, audit_policy=None):
     h = sha256()
     family = {
         "G": ["edition_geo_checks.py"],
@@ -21,9 +22,15 @@ def implementation(code):
         "T": ["edition_tech_checks.py", "edition_battery.py"],
     }[code[0]]
     modules = ["edition_runtime.py", "edition_verify.py", "edition_files.py", *family]
+    if audit_policy == AUDIT_POLICY:
+        modules.append("edition_audit.py")
+        h.update(audit_policy.encode())
     for name in modules:
-        # Keep the original algorithm's logical filename after separating its audit adapter.
-        path = Path(__file__).with_name("edition_checks.py" if name == "edition_verify.py" else name)
+        # Preserve the exact bytes and logical names pinned by legacy snapshots.
+        filename = "edition_checks.py" if name == "edition_verify.py" else name
+        if name == "edition_runtime.py" and audit_policy is None:
+            filename = "edition_runtime_v1.py"
+        path = Path(__file__).with_name(filename)
         h.update(name.encode())
         h.update(path.read_text(encoding="utf8").encode())
     return h.hexdigest()
@@ -210,7 +217,8 @@ def freeze(case, inputs, body):
         "edition": EDITION,
         "scope": "project",
         "profile": case,
-        "signature": implementation(case["id"]),
+        "audit_policy": AUDIT_POLICY,
+        "signature": implementation(case["id"], AUDIT_POLICY),
     }
 
 

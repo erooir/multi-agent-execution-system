@@ -22,7 +22,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { api, ApiError, post, remove } from "./api";
-import { modeName, time, statusNames } from "./domain";
+import { modeName, randomId, time, statusNames } from "./domain";
 import { Confirm, Empty, ErrorLine } from "./ui";
 import { QuestionProducts } from "./QuestionProducts";
 import MonthlyResultChart from "./MonthlyResultChart";
@@ -400,7 +400,7 @@ function CreateTask({
     };
     const fingerprint = JSON.stringify(body);
     if (submission.current?.fingerprint !== fingerprint)
-      submission.current = { fingerprint, key: crypto.randomUUID() };
+      submission.current = { fingerprint, key: randomId() };
     try {
       let task: TaskCase = await post(base, {
         ...body,

@@ -134,3 +134,43 @@ def test_dotenv_loaded_before_model_configuration(tmp_path, mode):
             "key_matches": True,
             "offline": "true" if mode == "process_override" else "false",
         }
+
+
+def test_allowed_browser_origins_canonicalizes_explicit_lan_and_domain_entries(monkeypatch):
+    monkeypatch.delenv("HANGZHI_ALLOWED_ORIGINS", raising=False)
+    assert config.allowed_browser_origins() == ()
+    assert config.allowed_browser_hosts() == ()
+
+    monkeypatch.setenv(
+        "HANGZHI_ALLOWED_ORIGINS",
+        "http://10.20.30.40:8080/, http://10.20.30.40:80, HTTPS://HangZhi.Internal:443, http://10.20.30.40:8080",
+    )
+    assert config.allowed_browser_origins() == (
+        "http://10.20.30.40:8080",
+        "http://10.20.30.40",
+        "https://hangzhi.internal",
+    )
+    assert config.allowed_browser_hosts() == ("10.20.30.40", "hangzhi.internal")
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "*",
+        "http://*.internal:8080",
+        "http://10.20.30.40:8080/manage",
+        "http://10.20.30.40:8080?x=1",
+        "http://10.20.30.40:8080#frag",
+        "http://user:pass@10.20.30.40:8080",
+        "ftp://10.20.30.40:8080",
+        "10.20.30.40:8080",
+        "http://0.0.0.0:8080",
+        "http://[fc00::1]:8080",
+        "http://10.20.30.40:0",
+        "http://10.20.30.40:8080,",
+    ],
+)
+def test_allowed_browser_origins_rejects_invalid_values(monkeypatch, value):
+    monkeypatch.setenv("HANGZHI_ALLOWED_ORIGINS", value)
+    with pytest.raises(ValueError):
+        config.allowed_browser_origins()

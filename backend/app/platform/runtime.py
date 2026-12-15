@@ -1163,8 +1163,13 @@ async def _run_atomic(
         if agent.get("model_policy") != "cloud" or not model_allowed:
             raise TaskFailure("model_denied", "冻结智能体配置禁止云端模型")
         if task_type == "case_analysis" and execution.task["snapshot"]["case_profile"].get("edition"):
-            from ..casework import edition_runtime
             from ..casework.edition_verify import bind_source_check
+            from ..casework.editions import AUDIT_POLICY
+
+            if execution.task["snapshot"]["case_profile"].get("audit_policy") == AUDIT_POLICY:
+                from ..casework import edition_runtime
+            else:
+                from ..casework import edition_runtime_v1 as edition_runtime
 
             edition_execution = execution
             if execution.task["snapshot"]["workflow"].get("edition_guidance") and plan["id"] != "prepare":
@@ -1779,14 +1784,17 @@ async def _preflight(step_input: StepInput) -> StepOutput:
 
         profile = execution.task["snapshot"]["case_profile"]
         from ..casework.edition_method import supported_signature
-        from ..casework.editions import implementation
+        from ..casework.editions import AUDIT_POLICY, implementation
 
+        audit_policy = profile.get("audit_policy")
+        if profile.get("edition") and audit_policy not in (None, AUDIT_POLICY):
+            raise TaskFailure("case_profile_changed", "冻结的独立审核策略版本不可用")
         frozen_guidance = execution.task["snapshot"]["workflow"].get("edition_guidance")
         if frozen_guidance and not supported_signature(frozen_guidance):
             raise TaskFailure("case_profile_changed", "冻结的岗位工具流程实现已变化，请重新受理")
 
         expected = (
-            implementation(profile["case_id"])
+            implementation(profile["case_id"], audit_policy)
             if profile.get("edition")
             else frozen_profile(profile["case_id"])["signature"]
         )

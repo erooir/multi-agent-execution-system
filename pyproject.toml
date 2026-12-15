@@ -55,3 +55,10 @@ asyncio_mode = "auto"
 
 [tool.ruff]
 line-length = 110
+
+# Existing case snapshots pin these two deployed modules by their UTF-8 source.
+[tool.ruff.format]
+exclude = ["backend/app/casework/edition_runtime.py", "backend/app/casework/edition_audit.py"]
+
+[tool.ruff.lint.per-file-ignores]
+"backend/app/casework/edition_audit.py" = ["I001", "SIM102"]

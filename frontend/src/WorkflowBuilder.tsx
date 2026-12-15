@@ -21,7 +21,7 @@ import {
   Workflow,
 } from "lucide-react";
 import type { Item } from "./types";
-import { graphLayout } from "./domain";
+import { graphLayout, randomId } from "./domain";
 import { Field } from "./ui";
 import ToolParameters from "./ToolParameters";
 import {
@@ -195,7 +195,7 @@ export default function WorkflowBuilder({
     const agent =
       available.find((item) => item.id === selectedAgent) || available[0];
     if (!agent) return;
-    const id = `node-${crypto.randomUUID().slice(0, 8)}`;
+    const id = `node-${randomId().slice(0, 8)}`;
     onChange([
       ...nodes,
       { id, label: agent.name, agent_id: agent.id, depends_on: [], config: {} },

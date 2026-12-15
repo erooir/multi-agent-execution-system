@@ -69,6 +69,7 @@ async def test_governed_stage_reads_drive_model_inputs_and_reuse_interrupted_nod
         payload = json.loads(prompt)
         if purpose.endswith("analyze"):
             assert "# 文档对比" in system or "compare_passages" in system
+            assert kwargs["max_tokens"] == 3600
             rows = payload["证据"]
             assert len(rows) == 12 and {row["原件位置"] for row in rows} == {
                 row["locator"] for item in inputs for row in item["content"]["records"]
@@ -76,6 +77,8 @@ async def test_governed_stage_reads_drive_model_inputs_and_reuse_interrupted_nod
             reply = {"findings": findings}
         else:
             assert "# 结果报告与交付" in system
+            assert kwargs["max_tokens"] == 1800
+            assert payload["完整候选正文"] == findings
             checks = payload["各项发现首条引用的冻结索引抽核"]
             assert [check["证据编号"] for check in checks] == ["E0", "E0b", "E2"]
             for item in checks:
@@ -83,7 +86,15 @@ async def test_governed_stage_reads_drive_model_inputs_and_reuse_interrupted_nod
                 start, end = item["索引字符区间"]
                 matched = json.loads(text_of(source)[start:end])
                 assert matched["id"] == item["证据编号"] and matched["locator"] == item["原件位置"]
-            reply = {"passed": True, "reason": "已核对合成引用位置"}
+            if "待复核的审核意见" in payload:
+                assert payload["待复核的审核意见"][0]["verification"] == "uncorroborated"
+                reply = {"decision": "complete", "summary": "已核对合成引用位置", "issues": []}
+            else:
+                reply = {
+                    "decision": "indeterminate",
+                    "summary": "需核对引用",
+                    "issues": [{"kind": "not_inspectable", "issue": "需检查引用位置"}],
+                }
         return {"text": json.dumps(reply, ensure_ascii=False), "request_id": "model-fixture"}
 
     monkeypatch.setattr(runtime.model_gateway, "complete", complete)
@@ -106,6 +117,9 @@ async def test_governed_stage_reads_drive_model_inputs_and_reuse_interrupted_nod
             assert [c["capability_id"] for c in calls] == ["report-delivery", *(["data.locate_evidence"] * 3)]
             assert all(c["source_refs"] for c in calls[1:])
             assert output["content"]["review"][-1]["passed"]
+            audit = output["content"]["independent_audit"]
+            assert audit["policy"] == editions.AUDIT_POLICY
+            assert [attempt["decision"] for attempt in audit["attempts"]] == ["indeterminate", "complete"]
         outputs.append(output)
 
     service.revoke_asset(refs[0], ADMIN, db)

@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 
 from fastapi import Depends, HTTPException, Request, Response
 
+from .config import allowed_browser_origins
 from .identity_records import DuplicateIdentity
 from .storage import now, store
 
@@ -126,6 +127,7 @@ def check_origin(request: Request | None) -> None:
     base_url = str(request.base_url).rstrip("/")
     if urlsplit(base_url).hostname in ("localhost", "127.0.0.1", "testserver"):
         allowed.add(base_url)
+    allowed.update(allowed_browser_origins())
     if origin not in allowed:
         raise HTTPException(403, "不允许跨站修改请求")
 

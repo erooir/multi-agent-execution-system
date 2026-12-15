@@ -3,7 +3,8 @@ param(
     [switch]$SkipBuild, [string]$DmUrlFile, [switch]$LegacySQLite,
     [switch]$Offline = ($env:HANGZHI_OFFLINE -eq 'true'),
     [switch]$AutoImprove = ($env:HANGZHI_AUTO_IMPROVE -eq 'true'),
-    [switch]$QuestionPublicEgress = ($env:HANGZHI_QUESTION_PUBLIC_EGRESS -eq 'true')
+    [switch]$QuestionPublicEgress = ($env:HANGZHI_QUESTION_PUBLIC_EGRESS -eq 'true'),
+    [switch]$DeepSeek
 )
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
@@ -20,6 +21,15 @@ if (Test-Path -LiteralPath $pythonPointer) {
 if (-not (Test-Path -LiteralPath $pythonExecutable)) {
     throw 'Python environment is missing. Provision locked dependencies offline before starting the platform.'
 }
+# A one-launch model override must not affect the next launch in this shell.
+if ($DeepSeek) {
+    $modelOverrides = @('PYTHON_DOTENV_DISABLED','HANGZHI_MODEL_ID','HANGZHI_CONTEXT_TOKENS','DEEPSEEK_API_KEY_ZX','DEEPSEEK_API_KEY')
+    $previousModelEnv = @{}
+    foreach ($name in $modelOverrides + @(Get-ChildItem Env:HANGZHI_UPSTREAM_* | Select-Object -ExpandProperty Name)) {
+        $previousModelEnv[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+    }
+}
+try {
 # Read .env as data, never as executable PowerShell. Capture JSON privately.
 # Python literals use single quotes so Windows PowerShell 5.1 preserves them.
 $envFile = Join-Path $projectRoot '.env'
@@ -28,9 +38,25 @@ if (Test-Path -LiteralPath $envFile) {
     if ($LASTEXITCODE -ne 0) { throw 'Cannot load .env; verify the locked Python environment.' }
     $envValues = $envJson | ConvertFrom-Json
     foreach ($entry in $envValues.PSObject.Properties) {
+        # Skip the old Qwen template's window, preserving an explicit process limit.
+        if ($DeepSeek -and $envValues.HANGZHI_UPSTREAM_MODEL_URL -and $entry.Name -eq 'HANGZHI_CONTEXT_TOKENS' -and $entry.Value -eq '32768') { continue }
+        if ($DeepSeek -and $entry.Name -like 'HANGZHI_UPSTREAM_*') { continue }
         if ($null -ne $entry.Value) { [Environment]::SetEnvironmentVariable($entry.Name, [string]$entry.Value, 'Process') }
     }
     Remove-Variable envJson, envValues, entry -ErrorAction SilentlyContinue
+}
+if ($DeepSeek) {
+    # The launcher already loaded the other .env settings. Avoid reloading the
+    # old intranet credentials in either of the Python child processes.
+    $env:PYTHON_DOTENV_DISABLED = '1'
+    Get-ChildItem Env:HANGZHI_UPSTREAM_* | ForEach-Object { Remove-Item -LiteralPath $_.PSPath }
+    $env:HANGZHI_MODEL_ID = 'deepseek-flash'
+    if (-not $env:DEEPSEEK_API_KEY_ZX) {
+        $env:DEEPSEEK_API_KEY_ZX = [Environment]::GetEnvironmentVariable('DEEPSEEK_API_KEY_ZX', 'User')
+    }
+    if (-not $env:DEEPSEEK_API_KEY_ZX) {
+        $env:DEEPSEEK_API_KEY_ZX = $env:DEEPSEEK_API_KEY
+    }
 }
 if (-not $PSBoundParameters.ContainsKey('Offline')) { $Offline = $env:HANGZHI_OFFLINE -eq 'true' }
 if (-not $PSBoundParameters.ContainsKey('AutoImprove')) { $AutoImprove = $env:HANGZHI_AUTO_IMPROVE -eq 'true' }
@@ -79,7 +105,7 @@ if (-not $Offline) {
     if ($LASTEXITCODE -ne 0) { throw 'Model accounting configuration unavailable; inspect the selected provider or historical ledger.' }
 }
 $profile = $env:HANGZHI_DATABASE_URL + '|' + $env:HANGZHI_OFFLINE + '|' + $env:HANGZHI_AUTO_IMPROVE + '|' + $env:HANGZHI_QUESTION_PUBLIC_EGRESS + '|' + $env:HANGZHI_BUDGET_LEDGER_PATH
-$modelProfile = @(Get-ChildItem Env: | Where-Object { $_.Name -like 'HANGZHI_UPSTREAM_*' -or $_.Name -in @('HANGZHI_CONTEXT_TOKENS','HANGZHI_MODEL_SLOTS') } | Sort-Object Name | ForEach-Object { $_.Name + '=' + $_.Value })
+$modelProfile = @(Get-ChildItem Env: | Where-Object { $_.Name -like 'HANGZHI_UPSTREAM_*' -or $_.Name -in @('HANGZHI_MODEL_ID','DEEPSEEK_API_KEY_ZX','HANGZHI_CONTEXT_TOKENS','HANGZHI_MODEL_SLOTS') } | Sort-Object Name | ForEach-Object { $_.Name + '=' + $_.Value })
 $profile += '|' + ($modelProfile -join '|')
 $sha = [System.Security.Cryptography.SHA256]::Create()
 try { $profileId = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($profile))).Replace('-','').ToLowerInvariant() } finally { $sha.Dispose() }
@@ -147,3 +173,14 @@ if ($Offline) { Write-Output 'Model access: fully offline.' } else { Write-Outpu
 Write-Output "Cross-task automatic improvement: $env:HANGZHI_AUTO_IMPROVE"
 Write-Output 'API is ready; worker process is running. Check the operations page for its heartbeat.'
 Write-Output 'Existing identities and lifetime budget are preserved. Fresh installations: read the private bootstrap-admin.json.'
+} finally {
+    if ($DeepSeek) {
+        foreach ($name in $previousModelEnv.Keys) {
+            if ($null -eq $previousModelEnv[$name]) {
+                Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+            } else {
+                [Environment]::SetEnvironmentVariable($name, $previousModelEnv[$name], 'Process')
+            }
+        }
+    }
+}

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { MessageSquareText, RefreshCw, Send } from "lucide-react";
 import { api, ApiError, post } from "./api";
-import { time } from "./domain";
+import { randomId, time } from "./domain";
 import {
   QuestionProducts,
   type AnswerMap,
@@ -242,7 +242,7 @@ function ProjectQuestions({
     const question = text.trim();
     if (!canSubmit || !projectId || !question || submitting.current) return;
     if (submission.current?.text !== question)
-      submission.current = { text: question, key: crypto.randomUUID() };
+      submission.current = { text: question, key: randomId() };
     submitting.current = true;
     setSending(true);
     setSendError("");

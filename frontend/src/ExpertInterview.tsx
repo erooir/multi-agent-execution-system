@@ -1,5 +1,6 @@
 import { useRef, useState, type FormEvent } from "react";
 import { post } from "./api";
+import { randomId } from "./domain";
 import type { Item } from "./types";
 import { ErrorLine, Modal } from "./ui";
 
@@ -23,7 +24,7 @@ export default function ExpertInterview({
     event.preventDefault();
     if (busy) return;
     const prompt = text.trim();
-    if (request.current?.text !== prompt) request.current = { text: prompt, id: crypto.randomUUID() };
+    if (request.current?.text !== prompt) request.current = { text: prompt, id: randomId() };
     setBusy(true);
     setError("");
     try {

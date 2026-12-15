@@ -14,9 +14,17 @@ from backend.tests.test_v2_platform import ADMIN, asset, task_body
 db = fixtures.db
 
 
-@pytest.mark.parametrize("reported_date", ["2022-04", "2022-04-01", "throw"])
+@pytest.mark.parametrize(
+    "reported_date,policy",
+    [
+        ("2022-04", None),
+        ("2022-04", editions.AUDIT_POLICY),
+        ("2022-04-01", editions.AUDIT_POLICY),
+        ("throw", editions.AUDIT_POLICY),
+    ],
+)
 async def test_edition_prepare_records_actual_verification_before_model(
-    db, monkeypatch, tmp_path, reported_date
+    db, monkeypatch, tmp_path, reported_date, policy
 ):
     project = setup(db, monkeypatch)
     monkeypatch.setattr(asset_originals, "ROOT", tmp_path)
@@ -61,6 +69,17 @@ async def test_edition_prepare_records_actual_verification_before_model(
     db.put("projects", {**db.get("projects", project["id"]), "scenario_edition": {"cases": {"T06": case}}})
     with db.transaction() as tx:
         editions.provision(tx, project["id"], case)
+    if policy is None:
+        freeze = editions.freeze
+
+        def legacy_freeze(case, inputs, body):
+            profile = freeze(case, inputs, body)
+            del profile["audit_policy"]
+            profile["signature"] = editions.implementation(case["id"])
+            return profile
+
+        monkeypatch.setattr(editions, "freeze", legacy_freeze)
+
     service.create_task(
         task_body(
             project,
@@ -88,6 +107,7 @@ async def test_edition_prepare_records_actual_verification_before_model(
 
     async def ask(*args, **kwargs):
         assert [x["status"] for x in execution.current()["tool_calls"]] == ["completed"]
+        assert kwargs["max_tokens"] == (480 if policy is None else 900)
         return {"text": '{"approach":"核对时间", "evidence_ids":["E1"]}'}
 
     monkeypatch.setattr(runtime, "_model", ask)
@@ -111,7 +131,9 @@ async def test_edition_prepare_records_actual_verification_before_model(
         0,
         "tool",
     )
-    assert call["capability_id"] == "case_analysis" and call["version"] == editions.implementation("T06")
+    assert claim["snapshot"]["case_profile"].get("audit_policy") == policy
+    assert call["capability_id"] == "case_analysis"
+    assert call["version"] == editions.implementation("T06", policy)
     assert call["source_refs"] == [source["id"]] and call["summary"]["invocation_mode"] == "fixed_workflow"
     checkpoint = task["tool_checkpoints"][call["id"]]
     assert checkpoint["arguments"] == {"case_id": "T06", "input_refs": [source["id"]]}

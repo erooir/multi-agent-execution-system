@@ -1,7 +1,7 @@
 import { HelpNote } from "./ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, post, put, idPath } from "./api";
-import { modeName, parseObject, splitList, taskTypes } from "./domain";
+import { modeName, parseObject, randomId, splitList, taskTypes } from "./domain";
 import type { Item, Mutation } from "./types";
 import type { components } from "./generated/api";
 import { Field, FormModal, Modal } from "./ui";
@@ -627,7 +627,7 @@ function TaskEditor({
     allow_partial: false,
     use_project_knowledge: false,
     ...initial,
-    idempotency_key: crypto.randomUUID(),
+    idempotency_key: randomId(),
   });
   const [fetchedCatalog, setCatalog] = useState<Item[]>([]);
   const catalog = taskCapabilities ?? fetchedCatalog;

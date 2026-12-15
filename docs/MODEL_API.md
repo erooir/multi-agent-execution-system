@@ -1,8 +1,25 @@
-# Qwen 模型最小运行说明
+# 模型运行说明
+
+## DeepSeek V4.1 Flash（默认）
+
+API 和 Worker 共用模型网关。模型标识为 `deepseek-flash`，服务端凭据为 `DEEPSEEK_API_KEY_ZX`。在项目根目录使用 `.env.example` 的默认配置，密钥通过服务端环境提供。已有站点沿用原来的业务库和历史预算账本。只有经授权的公开资料可以发往云端。
+
+Windows 开发机切换时，在任务结束后执行以下命令。已完成前端构建时可加 `-SkipBuild`。
+
+```powershell
+./scripts/stop.ps1
+./scripts/start.ps1 -DeepSeek
+```
+
+`-DeepSeek` 为本次启动选择 `deepseek-flash`，忽略 `HANGZHI_UPSTREAM_*` 和旧版千问模板在 `.env` 中设置的 32768 上下文限制。需要保留该限制时，可在启动前设置进程环境变量 `HANGZHI_CONTEXT_TOKENS`。若未设置专用凭据，开关允许使用已有的 `DEEPSEEK_API_KEY`。离线策略、公开资料授权与累计预算照常执行。
+
+使用 `scripts/compose.yaml` 时，在启动环境中提供 `DEEPSEEK_API_KEY_ZX`，并将 `HANGZHI_LOCAL_DIR` 指向包含原预算账本的目录。需要通过内网反向代理访问时，将 `HANGZHI_ALLOWED_ORIGINS` 设置为浏览器实际访问的完整来源，包含协议、主机和非默认端口。检查平台的模型配置和最近调用记录，确认提供方为 `deepseek`。
+
+## 可选的自部署千问模型
 
 模型在 A100 服务器运行，本地只运行原项目。按下面三步配置即可。
 
-## 1. 服务器启动模型
+### 1. 服务器启动模型
 
 服务器已配置好权重、镜像和鉴权。登录 A100 后执行：
 
@@ -14,7 +31,7 @@ bash scripts/model_api/manage.sh start
 模型会持续后台运行，加载需要一些时间。查看状态或日志，将末尾 `start` 换成 `status` 或 `logs`；停止用 `stop`，重启用 `restart`。
 服务器配置在 `scripts/model_api/.env`；在其他服务器部署时从同目录 `compose.env.example` 复制填写。现有部署无需重填。
 
-## 2. 本地开启 SSH 隧道
+### 2. 本地开启 SSH 隧道
 
 在本地电脑另开终端，使用平时登录 A100 的 SSH 地址或 Host 别名，并保持窗口运行：
 
@@ -24,15 +41,15 @@ ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -L 127.0.0.1:8001:1
 
 本地模型地址固定为 `http://127.0.0.1:8001/v1`，模型名为 `hangzhi-qwen38`。
 
-## 3. 本地填写 `.env` 并启动项目
+### 3. 本地填写 `.env` 并启动项目
 
-在本地项目 Git 根目录（原 Windows 工作区可能是 `Codes`）复制配置模板：
+在本地项目 Git 根目录复制配置模板。
 
 ```powershell
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 ```
 
-已有 `.env` 时直接编辑，保留原数据库等配置。将以下密钥占位符替换为真实值：
+已有 `.env` 时保留原数据库等配置，加入以下各项并替换密钥占位符。使用这套配置启动时省略 `-DeepSeek`。
 
 ```dotenv
 HANGZHI_UPSTREAM_MODEL_URL=http://127.0.0.1:8001/v1

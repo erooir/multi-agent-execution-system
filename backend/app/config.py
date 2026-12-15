@@ -57,10 +57,21 @@ def intranet_provider() -> IntranetProvider | None:
     except ValueError:
         raise ValueError("内网模型地址须为明确的本机或专用网络 IP") from None
     networks = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7")
+    # A site administrator can opt in to plaintext for one literal endpoint.
+    private_ip = any(ip in ipaddress.ip_network(cidr) for cidr in networks)
+    pinned_http = (
+        private_ip
+        and endpoint == os.getenv("HANGZHI_UPSTREAM_HTTP_URL_PIN")
+        and endpoint.isascii()
+        and endpoint.isprintable()
+        and " " not in endpoint
+        and "?" not in endpoint
+        and "#" not in endpoint
+    )
     if (
-        not (ip.is_loopback or any(ip in ipaddress.ip_network(cidr) for cidr in networks))
+        not (ip.is_loopback or private_ip)
         or "%" in str(ip)
-        or url.scheme not in ({"http", "https"} if ip.is_loopback else {"https"})
+        or not (url.scheme == "https" or (url.scheme == "http" and (ip.is_loopback or pinned_http)))
         or url.username is not None
         or url.password is not None
         or url.query
@@ -68,7 +79,9 @@ def intranet_provider() -> IntranetProvider | None:
         or url.path.rstrip("/") not in {"", "/v1"}
         or port == 0
     ):
-        raise ValueError("内网模型只接受本机 HTTP(S) 或私网 HTTPS 的标准 /v1 地址")
+        raise ValueError(
+            "模型地址须为数字回环或专用网段 IP，使用标准 /v1 地址。跨主机 HTTP 需由站点管理员指定完整地址"
+        )
     host = f"[{ip}]" if ip.version == 6 else str(ip)
     authority = f"{host}:{port}" if port else host
     timeout = float(os.environ.get("HANGZHI_UPSTREAM_TIMEOUT_SECONDS", "180"))
@@ -102,6 +115,72 @@ def intranet_provider() -> IntranetProvider | None:
         thinking == "true",
         requests,
     )
+
+
+_BROWSER_HOST_RE = re.compile(
+    r"^(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)"
+    r"(?:\.(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?))*$"
+)
+
+
+def allowed_browser_origins() -> tuple[str, ...]:
+    """Explicit operator-configured browser origins (e.g. LAN HTTP/HTTPS via Nginx)."""
+    raw = os.environ.get("HANGZHI_ALLOWED_ORIGINS", "").strip()
+    if not raw:
+        return ()
+    origins: list[str] = []
+    for item in raw.split(","):
+        text = item.strip()
+        if not text:
+            raise ValueError("HANGZHI_ALLOWED_ORIGINS 不能包含空项")
+        if not text.isascii() or not text.isprintable() or any(ch.isspace() for ch in text) or "*" in text:
+            raise ValueError(
+                "HANGZHI_ALLOWED_ORIGINS 仅接受精确的 http(s)://主机[:端口] 地址，不能含通配符或空白"
+            )
+        parsed = urlsplit(text)
+        try:
+            port = parsed.port
+        except ValueError:
+            raise ValueError("HANGZHI_ALLOWED_ORIGINS 端口无效") from None
+        hostname = (parsed.hostname or "").lower()
+        if (
+            parsed.scheme not in {"http", "https"}
+            or not hostname
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.path not in {"", "/"}
+            or parsed.query
+            or parsed.fragment
+            or port == 0
+        ):
+            raise ValueError(
+                "HANGZHI_ALLOWED_ORIGINS 仅接受 http(s)://主机[:端口] 格式，不能含路径或查询参数"
+            )
+        try:
+            ip = ipaddress.ip_address(hostname)
+        except ValueError:
+            if not _BROWSER_HOST_RE.fullmatch(hostname):
+                raise ValueError("HANGZHI_ALLOWED_ORIGINS 主机名无效") from None
+        else:
+            if ip.version != 4 or ip.is_unspecified or ip.is_multicast:
+                raise ValueError("HANGZHI_ALLOWED_ORIGINS 仅支持有效 IPv4 地址或域名")
+            hostname = str(ip)
+        default_port = 80 if parsed.scheme == "http" else 443
+        authority = hostname if port in (None, default_port) else f"{hostname}:{port}"
+        canonical = f"{parsed.scheme}://{authority}"
+        if canonical not in origins:
+            origins.append(canonical)
+    return tuple(origins)
+
+
+def allowed_browser_hosts() -> tuple[str, ...]:
+    """Hostnames derived from HANGZHI_ALLOWED_ORIGINS for TrustedHostMiddleware."""
+    hosts: list[str] = []
+    for origin in allowed_browser_origins():
+        host = urlsplit(origin).hostname
+        if host and host not in hosts:
+            hosts.append(host)
+    return tuple(hosts)
 
 
 def get_api_key() -> str | None:

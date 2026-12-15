@@ -5,6 +5,7 @@ import {
   money,
   parseObject,
   projectItems,
+  randomId,
   splitList,
   statusNames,
   taskSummary,
@@ -98,4 +99,29 @@ test("image OCR and understanding remain distinct, explicit task capabilities", 
   assert.equal(taskTypes.image_ocr, "图片 OCR");
   assert.equal(taskTypes.image_understand, "图像理解");
   assert.equal(statusNames.uncertain, "结果不确定");
+});
+test("randomId produces RFC 4122 v4 UUIDs with and without crypto.randomUUID", () => {
+  const uuidV4 =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+  assert.match(randomId(), uuidV4);
+
+  const original = globalThis.crypto;
+  Object.defineProperty(globalThis, "crypto", {
+    configurable: true,
+    value: {
+      getRandomValues: (arr) => original.getRandomValues(arr),
+    },
+  });
+  try {
+    const a = randomId();
+    const b = randomId();
+    assert.match(a, uuidV4);
+    assert.match(b, uuidV4);
+    assert.notEqual(a, b);
+  } finally {
+    Object.defineProperty(globalThis, "crypto", {
+      configurable: true,
+      value: original,
+    });
+  }
 });

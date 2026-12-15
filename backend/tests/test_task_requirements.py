@@ -5,7 +5,7 @@ import json
 import pytest
 
 from backend.app.platform import runtime, task_cases
-from backend.app.platform.task_case_contracts import InlineSubmissionInput
+from backend.app.platform.task_case_contracts import InlineSubmissionInput, RequirementAnalysis
 from backend.tests import test_v2_platform as fixtures
 from backend.tests.test_task_cases import REQUESTER, create, setup
 
@@ -28,6 +28,21 @@ def requirement_response(*, invalid=False):
         ],
         "assumptions": ["收入和退款使用同一币种"],
     }
+
+
+def test_requirement_ids_keep_length_in_pattern_for_xgrammar():
+    # vLLM switches backends if a string schema combines pattern with length bounds.
+    field = RequirementAnalysis.model_json_schema()["$defs"]["AnalyzedDataRequirement"]["properties"]["id"]
+    assert "pattern" in field
+    assert not {"minLength", "maxLength"} & field.keys()
+    payload = requirement_response()
+    for value in ("a", "A" + "_-9" * 26 + "Z"):
+        payload["requirements"][0]["id"] = value
+        assert RequirementAnalysis.model_validate(payload).requirements[0].id == value
+    for value in ("", "7a", "a" * 81, "has space"):
+        payload["requirements"][0]["id"] = value
+        with pytest.raises(ValueError):
+            RequirementAnalysis.model_validate(payload)
 
 
 @pytest.mark.parametrize("corrected", [True, False])

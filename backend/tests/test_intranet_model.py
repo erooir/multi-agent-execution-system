@@ -190,6 +190,24 @@ def test_invalid_upstream_address_or_pricing_rejected(monkeypatch, url):
         config.intranet_provider()
 
 
+def test_private_http_requires_the_site_operator_to_pin_the_exact_endpoint(monkeypatch):
+    monkeypatch.setenv("HANGZHI_UPSTREAM_BILLING", "internal_zero")
+    monkeypatch.setenv("HANGZHI_UPSTREAM_MODEL_ID", "qwen")
+    endpoint = "http://10.20.30.40:8001/v1"
+    monkeypatch.setenv("HANGZHI_UPSTREAM_HTTP_URL_PIN", endpoint)
+    monkeypatch.setenv("HANGZHI_UPSTREAM_MODEL_URL", endpoint)
+    assert config.intranet_provider().base_url == endpoint
+    for other in ("http://10.20.30.41:8001/v1", "http://10.20.30.40:9000/v1"):
+        monkeypatch.setenv("HANGZHI_UPSTREAM_MODEL_URL", other)
+        with pytest.raises(ValueError):
+            config.intranet_provider()
+    for other in ("http://169.254.169.254/v1", "http://8.8.8.8/v1"):
+        monkeypatch.setenv("HANGZHI_UPSTREAM_MODEL_URL", other)
+        monkeypatch.setenv("HANGZHI_UPSTREAM_HTTP_URL_PIN", other)
+        with pytest.raises(ValueError):
+            config.intranet_provider()
+
+
 def _image_uri():
     buffer = io.BytesIO()
     Image.new("RGB", (2, 2), "red").save(buffer, format="PNG")

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { post } from "./api";
+import { randomId } from "./domain";
 import { Field, Panel } from "./ui";
 import type { Item } from "./types";
 
@@ -23,7 +24,7 @@ export default function SemanticEvidence({
     [approved, setApproved] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
-    [key, setKey] = useState(() => crypto.randomUUID());
+    [key, setKey] = useState(() => randomId());
   const usable = assets.filter(
     (a) =>
       a.status === "active" &&
@@ -34,7 +35,7 @@ export default function SemanticEvidence({
   );
   const change = () => {
     setApproved(false);
-    setKey(crypto.randomUUID());
+    setKey(randomId());
     setError("");
   };
   return (
