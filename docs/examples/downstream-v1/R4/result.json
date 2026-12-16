@@ -1,0 +1,38 @@
+{
+  "comparison": [
+    {
+      "scheme": "甲",
+      "metric": "识别率",
+      "value": 80,
+      "unit": "%",
+      "rate": "80%",
+      "meets_target": false
+    },
+    {
+      "scheme": "甲",
+      "metric": "耗时",
+      "value": 2,
+      "unit": "秒",
+      "rate": null,
+      "meets_target": true
+    },
+    {
+      "scheme": "乙",
+      "metric": "识别率",
+      "value": 90,
+      "unit": "%",
+      "rate": "90%",
+      "meets_target": true
+    },
+    {
+      "scheme": "乙",
+      "metric": "耗时",
+      "value": 3,
+      "unit": "秒",
+      "rate": null,
+      "meets_target": true
+    }
+  ],
+  "difference": "在相同照明与样本条件下乙较准确，甲较快。",
+  "recommendation": "乙满足两项要求，建议复测。"
+}

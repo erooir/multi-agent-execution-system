@@ -75,8 +75,13 @@ EXAMPLES = {
         },
     ),
     "research/qa": (
-        {"question": QA, "reference": "南园开放记录首句"},
-        {"answer": "东区和西区。", "method_source": None, "data_source": "南园开放记录首句", "records": []},
+        {"question": QA, "reference": "南园开放记录的分区说明"},
+        {
+            "answer": "东区和西区。",
+            "method_source": None,
+            "data_source": "南园开放记录的分区说明",
+            "records": [],
+        },
     ),
     "research/compare": (
         {

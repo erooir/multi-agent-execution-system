@@ -1,0 +1,27 @@
+{
+  "run_id": "run-R1",
+  "status": "succeeded",
+  "operation": "research/discover",
+  "parent_run_id": null,
+  "result_type": "Discovery",
+  "step": "证据分析",
+  "reason_code": null,
+  "missing": [],
+  "steps": [
+    {
+      "name": "证据分析",
+      "status": "succeeded",
+      "elapsed_ms": 850,
+      "revision": 0
+    }
+  ],
+  "citations": [
+    {
+      "source_id": "demo-library",
+      "version": "1",
+      "location": "字符 82–161",
+      "excerpt": "馆内试验关注纸质标签识别。相同样本和照明条件下，甲方案使用模板匹配，识别率 80%，耗时 2 秒。乙方案使用轮廓匹配，识别率 90%，耗时 3 秒。尚未复测。",
+      "source_url": "/api/v2/task-cases/run-R1/sources/asset-1/download"
+    }
+  ]
+}

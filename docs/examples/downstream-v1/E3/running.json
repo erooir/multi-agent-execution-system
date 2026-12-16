@@ -1,0 +1,19 @@
+{
+  "run_id": "run-E3",
+  "status": "running",
+  "operation": "events/verify",
+  "parent_run_id": null,
+  "result_type": "Verification",
+  "step": "证据分析",
+  "reason_code": null,
+  "missing": [],
+  "steps": [
+    {
+      "name": "证据分析",
+      "status": "running",
+      "elapsed_ms": 300,
+      "revision": 0
+    }
+  ],
+  "citations": []
+}

@@ -1,0 +1,6 @@
+{
+  "detail": {
+    "code": "result_unavailable",
+    "message": "任务未成功交付或产物校验失败"
+  }
+}

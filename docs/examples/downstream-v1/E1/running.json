@@ -1,0 +1,19 @@
+{
+  "run_id": "run-E1",
+  "status": "running",
+  "operation": "events/summary",
+  "parent_run_id": null,
+  "result_type": "Summary",
+  "step": "证据分析",
+  "reason_code": null,
+  "missing": [],
+  "steps": [
+    {
+      "name": "证据分析",
+      "status": "running",
+      "elapsed_ms": 300,
+      "revision": 0
+    }
+  ],
+  "citations": []
+}

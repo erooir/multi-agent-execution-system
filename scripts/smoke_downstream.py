@@ -111,7 +111,18 @@ def exercise(call, args):
                     raise SystemExit("返回字段与约定不符")
             print(
                 json.dumps(
-                    {"result": result, "citations": progress["citations"]}, ensure_ascii=False, indent=2
+                    {
+                        **{
+                            key: progress[key]
+                            for key in ("run_id", "operation", "parent_run_id", "result_type")
+                            if key in progress
+                        },
+                        "result": result,
+                        "citations": progress["citations"],
+                        "missing": progress["missing"],
+                    },
+                    ensure_ascii=False,
+                    indent=2,
                 )
             )
             return

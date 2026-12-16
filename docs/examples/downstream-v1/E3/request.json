@@ -1,0 +1,9 @@
+{
+  "project_id": "demo-project",
+  "source_ids": [
+    "demo-library"
+  ],
+  "public_egress_authorized": true,
+  "idempotency_key": "sample-E3",
+  "question": "三月两个阅览区是否都开放，公告与登记表是否一致？"
+}

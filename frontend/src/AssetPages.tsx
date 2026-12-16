@@ -309,6 +309,7 @@ export function WorkflowDetailsDialog({
     [record, setRecord] = useState<Item | null>(null),
     [publish, setPublish] = useState<Item | null>(null);
   const fresh = workflows.find((workflow) => workflow.id === initialId);
+  const downstream = fresh?.source === "downstream_v1";
   useEffect(() => {
     if (!fresh) return;
     let active = true;
@@ -341,6 +342,11 @@ export function WorkflowDetailsDialog({
               </span>
             </div>
             <p>{fresh.description}</p>
+            {downstream && (
+              <p className="muted">
+                下游技能流程在此只读。通过 /v1/workflows/{fresh.id} 更新版本，保留技能绑定和执行条件。
+              </p>
+            )}
             <Graph
               nodes={fresh.nodes || []}
               agents={agents}
@@ -402,7 +408,7 @@ export function WorkflowDetailsDialog({
               <p className="muted">尚无发布版本。</p>
             )}
           </div>
-          {canEdit && !fresh.task_case_id && (
+          {canEdit && !fresh.task_case_id && !downstream && (
             <div className="modal-foot">
               <button onClick={() => setEdit(fresh)}>
                 <Pencil size={16} />

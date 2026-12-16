@@ -1,0 +1,14 @@
+{
+  "run_id": "run-R3-failed",
+  "status": "failed",
+  "operation": "research/qa",
+  "parent_run_id": null,
+  "result_type": "Answer",
+  "step": null,
+  "reason_code": "insufficient_data",
+  "missing": [
+    "缺少 2026 年 4 月的开放记录"
+  ],
+  "steps": [],
+  "citations": []
+}

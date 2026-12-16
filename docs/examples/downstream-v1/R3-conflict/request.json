@@ -1,0 +1,10 @@
+{
+  "project_id": "demo-project",
+  "source_ids": [
+    "demo-library"
+  ],
+  "public_egress_authorized": true,
+  "idempotency_key": "sample-R3",
+  "question": "东区何时开放？",
+  "reference": "南园开放记录的分区说明"
+}

@@ -181,7 +181,8 @@ function ProjectLearning({
             <tbody>{workflows.filter((workflow) => !workflow.task_case_id || workflow.source === "task_planning").map((workflow) => (
               <tr key={workflow.id}>
                 <td>{workflow.name}</td>
-                <td>{workflow.source === "task_planning" ? "任务自动生成" : "项目工作流"}</td>
+                <td>{workflow.source === "task_planning" ? "任务自动生成" :
+                  workflow.source === "downstream_v1" ? "下游技能流程" : "项目工作流"}</td>
                 <td>{workflow.current_version ? `v${workflow.current_version}` : "草稿"}</td>
                 <td className="actions">
                   <button onClick={() => onWorkflow(workflow.id)}>查看流程</button>

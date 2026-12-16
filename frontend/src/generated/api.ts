@@ -1995,7 +1995,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 按描述生成未保存的草稿 */
+        /** 按描述生成可编辑草稿，不保存也不执行 */
         post: operations["draft_v1_workflows_draft_post"];
         delete?: never;
         options?: never;
@@ -2685,6 +2685,12 @@ export interface components {
              * @description 限定智能体，不填优先已发布文本分析智能体
              */
             agent_id?: string | null;
+            /**
+             * Public Egress Authorized
+             * @description true 授权将公开描述和可用技能信息交给模型规划一次，省略或 false 按本地规则生成
+             * @default false
+             */
+            public_egress_authorized: boolean;
         };
         /** Evidence */
         Evidence: {
@@ -3248,6 +3254,21 @@ export interface components {
              */
             status: string;
             /**
+             * Operation
+             * @description 提交时的业务路径，去掉 /v1/ 前缀，如 research/qa
+             */
+            operation: string;
+            /**
+             * Parent Run Id
+             * @description 追问关联的上一次运行编号，首次提交为 null
+             */
+            parent_run_id: string | null;
+            /**
+             * Result Type
+             * @description 本次 /result 成功响应的结构名，地理问答为 GeoAnswer，报告为 GeoReport
+             */
+            result_type: string;
+            /**
              * Step
              * @description 当前或最近一步，尚未启动时为 null
              */
@@ -3259,7 +3280,7 @@ export interface components {
             reason_code: string | null;
             /**
              * Missing
-             * @description 执行中识别的资料缺口
+             * @description 任务已知的资料缺口，成功后合并审核通过的最终结果中的缺失信息并去重
              */
             missing: string[];
             /**

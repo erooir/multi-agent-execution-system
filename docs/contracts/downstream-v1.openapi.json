@@ -3,7 +3,7 @@
   "info": {
     "title": "航智下游接口",
     "description": "先 POST /api/auth/login 建立 workbench_session 会话。示例数据仅用于联调。",
-    "version": "1.0.0"
+    "version": "1.1.0"
   },
   "paths": {
     "/v1/events/summary": {
@@ -362,7 +362,7 @@
                     "public_egress_authorized": true,
                     "idempotency_key": "sample-R3",
                     "question": "南园图书馆设有哪两个阅览区？",
-                    "reference": "南园开放记录首句"
+                    "reference": "南园开放记录的分区说明"
                   }
                 }
               }
@@ -706,6 +706,9 @@
                 "example": {
                   "run_id": "run-R3",
                   "status": "succeeded",
+                  "operation": "research/qa",
+                  "parent_run_id": null,
+                  "result_type": "Answer",
                   "step": "证据分析",
                   "reason_code": null,
                   "missing": [],
@@ -741,7 +744,7 @@
             }
           }
         },
-        "description": "终态为 succeeded、partial、failed、cancelled。非终态继续轮询。步骤执行成功与整体审核通过是两个不同的判据。"
+        "description": "用 operation 区分业务，用 parent_run_id 关联追问，用 result_type 选择结果结构。终态为 succeeded、partial、failed、cancelled。只有 succeeded 可取结果。不传 detail 也能读到任务关联字段和 missing。"
       }
     },
     "/v1/runs/{run_id}/result": {
@@ -881,7 +884,7 @@
                     "value": {
                       "answer": "东区和西区。",
                       "method_source": null,
-                      "data_source": "南园开放记录首句",
+                      "data_source": "南园开放记录的分区说明",
                       "records": []
                     }
                   },
@@ -1235,7 +1238,7 @@
         "tags": [
           "下游对接"
         ],
-        "summary": "按描述生成未保存的草稿",
+        "summary": "按描述生成可编辑草稿，不保存也不执行",
         "operationId": "draft_v1_workflows_draft_post",
         "requestBody": {
           "content": {
@@ -1243,9 +1246,22 @@
               "schema": {
                 "$ref": "#/components/schemas/Draft"
               },
-              "example": {
-                "project_id": "demo-project",
-                "description": "核对原文证据并回答问题"
+              "examples": {
+                "local": {
+                  "summary": "本地规则",
+                  "value": {
+                    "project_id": "demo-project",
+                    "description": "核对原文证据并回答问题"
+                  }
+                },
+                "model": {
+                  "summary": "授权模型规划",
+                  "value": {
+                    "project_id": "demo-project",
+                    "description": "核对原文证据并回答问题",
+                    "public_egress_authorized": true
+                  }
+                }
               }
             }
           },
@@ -1299,7 +1315,7 @@
             }
           }
         },
-        "description": "管理员或项目操作员生成可编辑草稿。按技能名、关键词和先后顺序本地匹配。并行或同时可生成分支与汇总节点。生成时不发布，不调用模型。"
+        "description": "管理员或项目操作员生成可编辑草稿。默认按技能名和关键词本地匹配。显式传 public_egress_authorized=true 时复用任务模型规划，可能计费，失败返回错误。两种方式都只返回图，不建任务、不执行、不发布。"
       }
     },
     "/v1/workflows": {
@@ -1397,7 +1413,7 @@
             }
           }
         },
-        "description": "管理员或项目操作员校验后保存首版。input 代表同一批冻结来源。连线传递前驱结果。节点仍可读取同一批已授权来源。"
+        "description": "管理员或项目操作员校验后保存首版。input 代表同一批冻结来源。连线传递前驱结果。执行时保留指定版本智能体的指令，追加本节点要求，按绑定的技能和授权工具运行。"
       }
     },
     "/v1/workflows/{workflow_id}": {
@@ -2360,6 +2376,12 @@
             ],
             "title": "Agent Id",
             "description": "限定智能体，不填优先已发布文本分析智能体"
+          },
+          "public_egress_authorized": {
+            "type": "boolean",
+            "title": "Public Egress Authorized",
+            "description": "true 授权将公开描述和可用技能信息交给模型规划一次，省略或 false 按本地规则生成",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -2945,6 +2967,28 @@
             "title": "Status",
             "description": "当前平台状态，同键重放返回最新状态"
           },
+          "operation": {
+            "type": "string",
+            "title": "Operation",
+            "description": "提交时的业务路径，去掉 /v1/ 前缀，如 research/qa"
+          },
+          "parent_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Run Id",
+            "description": "追问关联的上一次运行编号，首次提交为 null"
+          },
+          "result_type": {
+            "type": "string",
+            "title": "Result Type",
+            "description": "本次 /result 成功响应的结构名，地理问答为 GeoAnswer，报告为 GeoReport"
+          },
           "step": {
             "anyOf": [
               {
@@ -2975,7 +3019,7 @@
             },
             "type": "array",
             "title": "Missing",
-            "description": "执行中识别的资料缺口"
+            "description": "任务已知的资料缺口，成功后合并审核通过的最终结果中的缺失信息并去重"
           },
           "steps": {
             "items": {
@@ -2999,6 +3043,9 @@
         "required": [
           "run_id",
           "status",
+          "operation",
+          "parent_run_id",
+          "result_type",
           "step",
           "reason_code",
           "missing",

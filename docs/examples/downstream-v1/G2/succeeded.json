@@ -1,0 +1,27 @@
+{
+  "run_id": "run-G2",
+  "status": "succeeded",
+  "operation": "geo/change",
+  "parent_run_id": null,
+  "result_type": "GeoReport",
+  "step": "证据分析",
+  "reason_code": null,
+  "missing": [],
+  "steps": [
+    {
+      "name": "证据分析",
+      "status": "succeeded",
+      "elapsed_ms": 850,
+      "revision": 0
+    }
+  ],
+  "citations": [
+    {
+      "source_id": "demo-library",
+      "version": "1",
+      "location": "字符 7–82",
+      "excerpt": "南园图书馆设有东区和西区两个阅览区。2026 年 1 至 3 月各月前 28 天，东区每月均开放，西区仅三月开放。公告与开放登记表均记载西区三月开放。",
+      "source_url": "/api/v2/task-cases/run-G2/sources/asset-1/download"
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "run_id": "run-R3-follow",
+  "status": "running",
+  "operation": "research/qa",
+  "parent_run_id": "run-R3",
+  "result_type": "Answer",
+  "step": "证据分析",
+  "reason_code": null,
+  "missing": [],
+  "steps": [
+    {
+      "name": "证据分析",
+      "status": "running",
+      "elapsed_ms": 300,
+      "revision": 0
+    }
+  ],
+  "citations": []
+}

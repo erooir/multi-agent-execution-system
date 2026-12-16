@@ -1,0 +1,12 @@
+{
+  "project_id": "demo-project",
+  "source_ids": [
+    "demo-library"
+  ],
+  "public_egress_authorized": true,
+  "idempotency_key": "sample-G1",
+  "topic": "南园图书馆开放服务",
+  "period": "2026-03-01/2026-03-28",
+  "question": "本期西区是否开放？",
+  "reference": "南园开放记录"
+}

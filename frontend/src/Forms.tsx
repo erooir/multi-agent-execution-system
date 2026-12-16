@@ -1021,6 +1021,7 @@ function TaskEditor({
               .filter(
                 (w) =>
                   w.status === "published" &&
+                  w.source !== "downstream_v1" &&
                   !w.task_case_id &&
                   w.task_type === form.task_type &&
                   (form.task_type !== "case_analysis" ||

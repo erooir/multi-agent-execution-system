@@ -1,0 +1,13 @@
+{
+  "project_id": "demo-project",
+  "source_ids": [
+    "demo-library"
+  ],
+  "public_egress_authorized": true,
+  "idempotency_key": "sample-R2",
+  "topic": "图书标签识别",
+  "periods": [
+    "2026-03-01/2026-03-28"
+  ],
+  "question": "首次梳理现有结果。"
+}

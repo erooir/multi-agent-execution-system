@@ -31,7 +31,7 @@ def site(db, monkeypatch):
     return TestClient(app), user, body, source
 
 
-def model_double(monkeypatch, source, delivery):
+def model_double(monkeypatch, source, delivery, *, missing=()):
     async def complete(prompt, *, purpose, **kwargs):
         if purpose.startswith("task_case_"):
             data = {
@@ -70,10 +70,17 @@ def model_double(monkeypatch, source, delivery):
         }
         data = {
             "text": "合成资料显示，南园图书馆设有东区和西区两个阅览区。",
-            "missing_information": [],
+            "missing_information": list(missing),
             "citations": [citation],
         }
-        if "delivery" in kwargs["output_schema"].model_fields:
+        fields = kwargs["output_schema"].model_fields
+        instructions = agent["instructions"]
+        assert ("最终仅输出JSON对象：text" in instructions) == ("delivery" not in fields)
+        assert ("顶层只允许四个键" in instructions) == ("delivery" in fields)
+        kind = fields["delivery"].annotation if "delivery" in fields else None
+        assert ("每个组合恰好一行" in instructions) == (kind is contracts.Comparison)
+        assert ("报告标题、章节名和顺序" in instructions) == (kind is contracts.GeoReport)
+        if "delivery" in fields:
             data["delivery"] = delivery
         return {"text": json.dumps(data, ensure_ascii=False), "request_id": "agent", "model": "synthetic"}
 
@@ -91,11 +98,15 @@ def post(client, path, body):
 async def test_delivery(db, monkeypatch, site, path, pair):
     client, user, body, source = site
     params, delivery = pair
-    model_double(monkeypatch, source, delivery)
+    missing = ["未提供复测记录"] if path == "research/qa" else []
+    model_double(monkeypatch, source, delivery, missing=missing * 2)
     request = {**body, **params}
     url = post(client, path, request)
     assert client.get(url + "/result").status_code == 202
-    assert client.get(url).json()["steps"] == []
+    initial = client.get(url).json()
+    assert initial["steps"] == [] and initial["missing"] == []
+    assert initial["operation"] == path and initial["parent_run_id"] is None
+    assert initial["result_type"] == contracts.result_type(path, params).__name__
     assert post(client, path, request) == url
     assert len(db.list("tasks")) == 1
     run = await drain(db, "v1")
@@ -103,8 +114,21 @@ async def test_delivery(db, monkeypatch, site, path, pair):
     result = client.get(url + "/result")
     assert result.status_code == 200 and result.json() == delivery, result.text
     data = client.get(url + "?detail=true").json()
+    assert data["missing"] == client.get(url).json()["missing"] == missing
     assert data["status"] == "succeeded" and data["steps"][0]["elapsed_ms"] >= 0
     assert data["citations"][0]["source_id"] == source["source_id"]
+    if path == "geo/overview" and "question" in params:
+        report = ALTERNATES[path][0]["report"]
+        follow = {
+            **body,
+            "source_ids": [],
+            "parent_run_id": data["run_id"],
+            "idempotency_key": "geo-report",
+            "report": report,
+        }
+        status = client.get(post(client, path, follow)).json()
+        assert data["result_type"] == "GeoAnswer" and status["result_type"] == "GeoReport"
+        assert status["operation"] == path and status["parent_run_id"] == data["run_id"]
     if path == "research/qa":
         follow = {
             **body,
@@ -115,6 +139,7 @@ async def test_delivery(db, monkeypatch, site, path, pair):
         }
         second = post(client, path, follow)
         assert second != url
+        assert client.get(second).json()["parent_run_id"] == data["run_id"]
         assert db.get("task_cases", second.split("/")[-1])["input_refs"] == [source["id"]]
         assert client.post("/v1/events/verify", json={**follow, "idempotency_key": "bad"}).status_code == 403
         user.update(fixtures.ADMIN)
@@ -122,7 +147,29 @@ async def test_delivery(db, monkeypatch, site, path, pair):
         user.update(REQUESTER)
         db.put("data_assets", {**source, "status": "revoked", "classification": "local_only"})
         assert client.get(url + "/result").status_code == 409
+        assert client.get(url).status_code == 409
         assert client.get(url + "?detail=true").status_code == 409
+
+
+async def test_progress_only_exposes_verified_missing_information(db, monkeypatch, site):
+    client, _, body, source = site
+    params, delivery = EXAMPLES["research/track"]
+    model_double(monkeypatch, source, delivery, missing=["缺少复测数据", "没有对照组"])
+    url = post(client, "research/track", {**body, **params})
+    task = await drain(db, "verify-missing")
+    assert task["status"] == "succeeded"
+    row = db.get("task_cases", task["task_case_id"])
+    db.put("task_cases", {**row, "missing": ["未注明记录时间", "缺少复测数据"]})
+    expected = ["未注明记录时间", "缺少复测数据", "没有对照组"]
+    for query in ("", "?detail=true"):
+        assert client.get(url + query).json()["missing"] == expected
+    artifact = db.list("artifacts", task_id=task["id"])[-1]
+    artifact["content"]["missing_information"] = ["未经校验的内容"]
+    db.put("artifacts", artifact)
+    for query in ("", "?detail=true", "/result"):
+        response = client.get(url + query)
+        assert response.status_code == 409 and response.json()["detail"]["code"] == "result_unavailable"
+        assert "未经校验的内容" not in response.text
 
 
 def test_guards(site, db):
@@ -256,12 +303,16 @@ def test_replay_with_same_key_is_atomic(site, db):
 async def test_bad_delivery_remains_unavailable(site, db, monkeypatch):
     client, _, body, source = site
     params, delivery = EXAMPLES["research/compare"]
-    model_double(monkeypatch, source, {**delivery, "comparison": delivery["comparison"][:-1]})
+    model_double(
+        monkeypatch, source, {**delivery, "comparison": delivery["comparison"][:-1]}, missing=["未通过审核"]
+    )
     url = post(client, "research/compare", {**body, **params})
     task = await drain(db, "bad-matrix")
     assert task["status"] in ("partial", "failed")
     assert client.get(url + "/result").status_code == 409
-    steps = client.get(url + "?detail=true").json()["steps"]
+    detail = client.get(url + "?detail=true").json()
+    assert "未通过审核" not in detail["missing"] and not detail["citations"]
+    steps = detail["steps"]
     assert steps and steps[0]["revision"] == 0
 
 

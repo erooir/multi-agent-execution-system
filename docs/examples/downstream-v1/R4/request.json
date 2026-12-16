@@ -1,0 +1,17 @@
+{
+  "project_id": "demo-project",
+  "source_ids": [
+    "demo-library"
+  ],
+  "public_egress_authorized": true,
+  "idempotency_key": "sample-R4",
+  "schemes": [
+    "甲",
+    "乙"
+  ],
+  "metrics": [
+    "识别率",
+    "耗时"
+  ],
+  "question": "要求识别率至少 85%，耗时不超过 3 秒。"
+}

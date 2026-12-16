@@ -1,4 +1,4 @@
-"""Stable downstream routes. All worker and model dispatch stays on the platform queue."""
+"""Stable downstream routes. Business runs stay on the platform queue."""
 
 from typing import Literal
 
@@ -87,10 +87,9 @@ def skills(
         return w.catalog(tx, project_id, user, agent_name, skill_name)
 
 
-@router.post("/workflows/draft", summary="按描述生成未保存的草稿")
-def draft(body: w.Draft, user=editor) -> w.Graph:
-    with s.repo.transaction() as tx:
-        return w.draft(tx, body, user)
+@router.post("/workflows/draft", summary="按描述生成可编辑草稿，不保存也不执行")
+async def draft(body: w.Draft, user=editor) -> w.Graph:
+    return await w.draft(body, user)
 
 
 @router.post("/workflows", summary="校验并保存首版技能流程", status_code=201)

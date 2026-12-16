@@ -70,6 +70,9 @@ UPDATED = {
 PROGRESS = {
     "run_id": "run-R3",
     "status": "succeeded",
+    "operation": "research/qa",
+    "parent_run_id": None,
+    "result_type": "Answer",
     "step": "证据分析",
     "reason_code": None,
     "missing": [],
@@ -106,7 +109,11 @@ def common_routes():
         None,
         runs.Progress,
         PROGRESS,
-        "终态为 succeeded、partial、failed、cancelled。非终态继续轮询。步骤执行成功与整体审核通过是两个不同的判据。",
+        (
+            "用 operation 区分业务，用 parent_run_id 关联追问，用 result_type 选择结果结构。"
+            "终态为 succeeded、partial、failed、cancelled。只有 succeeded 可取结果。"
+            "不传 detail 也能读到任务关联字段和 missing。"
+        ),
     )
     yield (
         "get",
@@ -156,7 +163,11 @@ def common_routes():
         DRAFT,
         w.Graph,
         GRAPH,
-        "管理员或项目操作员生成可编辑草稿。按技能名、关键词和先后顺序本地匹配。并行或同时可生成分支与汇总节点。生成时不发布，不调用模型。",
+        (
+            "管理员或项目操作员生成可编辑草稿。默认按技能名和关键词本地匹配。"
+            "显式传 public_egress_authorized=true 时复用任务模型规划，可能计费，失败返回错误。"
+            "两种方式都只返回图，不建任务、不执行、不发布。"
+        ),
     )
     yield (
         "post",
@@ -166,7 +177,10 @@ def common_routes():
         GRAPH,
         w.Saved,
         SAVED,
-        "管理员或项目操作员校验后保存首版。input 代表同一批冻结来源。连线传递前驱结果。节点仍可读取同一批已授权来源。",
+        (
+            "管理员或项目操作员校验后保存首版。input 代表同一批冻结来源。连线传递前驱结果。"
+            "执行时保留指定版本智能体的指令，追加本节点要求，按绑定的技能和授权工具运行。"
+        ),
     )
     yield (
         "get",
@@ -256,7 +270,7 @@ def checked(model, data):
 def build():
     spec = get_openapi(
         title="航智下游接口",
-        version="1.0.0",
+        version="1.1.0",
         routes=router.routes,
         description="先 POST /api/auth/login 建立 workbench_session 会话。示例数据仅用于联调。",
     )
@@ -265,8 +279,8 @@ def build():
     }
     spec["security"] = [{"projectSession": []}]
     lines = [
-        "# 航智下游接口字段手册",
-        "[联调步骤与错误处理](DOWNSTREAM_V1.md) · [OpenAPI 3.1](contracts/downstream-v1.openapi.json)",
+        f"# 航智下游接口字段手册 V{spec['info']['version']}",
+        "[联调步骤与错误处理](DOWNSTREAM_V1.md) · [OpenAPI 3.1](contracts/downstream-v1.openapi.json) · [离线样例清单](examples/downstream-v1/manifest.json)",
         "所有编号均为字符串。文中的名称、编号、耗时和结果均为合成示例。请换成现场项目与目录中的实际值。表中“必返”表示必须存在该键，类型含 null 时可传空值。严格校验 JSON 类型和未知字段。",
     ]
     samples = {}
@@ -304,7 +318,7 @@ def build():
                     checked(request, data),
                     "提交成功 · HTTP 202",
                     checked(runs.Accepted, accepted),
-                    "### 结果字段 · HTTP 200",
+                    f"### 结果字段 · HTTP 200 · `result_type={kind.__name__}`",
                     f"`GET /v1/runs/run-{tag}/result`",
                     fields(kind),
                     "完整业务结果",
@@ -338,6 +352,14 @@ def build():
             action["requestBody"]["content"]["application/json"]["example"] = data
         lines.append(f"完整请求　`{verb} /v1{example}`")
         lines.append(checked(req, data) if req else "无请求体。查询参数放在 URL 中，中文按 UTF-8 编码。")
+        if path == "/workflows/draft":
+            authorized = {**data, "public_egress_authorized": True}
+            lines.extend(["授权模型规划时的完整请求", checked(req, authorized)])
+            request = action["requestBody"]["content"]["application/json"]
+            request["examples"] = {
+                "local": {"summary": "本地规则", "value": request.pop("example")},
+                "model": {"summary": "授权模型规划", "value": authorized},
+            }
         lines.extend(["### 返回字段 · HTTP " + status, fields(resp), "完整响应", checked(resp, output)])
         media = action["responses"][status]["content"]["application/json"]
         if path.endswith("/result"):
@@ -352,11 +374,14 @@ def build():
 
 
 def export():
+    from scripts.export_downstream_examples import export as export_examples
+
     spec, reference = build()
     (ROOT / "contracts" / "downstream-v1.openapi.json").write_text(
         json.dumps(spec, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n"
     )
     (ROOT / "DOWNSTREAM_REFERENCE.md").write_text(reference, encoding="utf-8", newline="\n")
+    export_examples(spec)
 
 
 if __name__ == "__main__":

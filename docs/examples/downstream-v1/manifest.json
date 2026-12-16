@@ -1,0 +1,199 @@
+{
+  "api_version": "1.1.0",
+  "synthetic": true,
+  "usage": [
+    "全为合成示例，未调用模型。按 cases 中的 id 打开同名目录，各 JSON 文件都是单次请求体或响应体。",
+    "先看 task_mapping_example。下游任务 D-42 先提问、再追问，保存两条运行记录。下游任务号只在下游保存，请勿写入请求体。",
+    "R3 的 result-pending.json 是提前查询结果时的 202，replayed.json 是完成后原样重发请求时的 202。",
+    "R2 已完成首次梳理，但还没有复测记录。展示 result.json 时一并提示 succeeded.json 的 missing。",
+    "离线查看证据时，用 source_id 和 version 在 sources 找到原文。字符区间从 0 开始，右端不包含。无需访问 source_url。"
+  ],
+  "task_mapping_example": {
+    "downstream_task_id": "D-42",
+    "runs": [
+      {
+        "case_id": "R3",
+        "operation": "research/qa",
+        "idempotency_key": "sample-R3",
+        "run_id": "run-R3",
+        "parent_run_id": null
+      },
+      {
+        "case_id": "R3-follow",
+        "operation": "research/qa",
+        "idempotency_key": "sample-R3-follow",
+        "run_id": "run-R3-follow",
+        "parent_run_id": "run-R3"
+      }
+    ]
+  },
+  "requests": {
+    "submit": "POST /v1/{operation}",
+    "progress": "GET /v1/runs/{run_id}?detail=true",
+    "result": "GET /v1/runs/{run_id}/result"
+  },
+  "flows": {
+    "succeeded": [
+      "request.json",
+      "accepted.json",
+      "running.json",
+      "succeeded.json",
+      "result.json"
+    ],
+    "failed": [
+      "request.json",
+      "accepted.json",
+      "planning.json",
+      "failed.json",
+      "result-error.json"
+    ],
+    "rejected": [
+      "request.json",
+      "submit-error.json"
+    ]
+  },
+  "http_status": {
+    "accepted.json": 202,
+    "replayed.json": 202,
+    "submit-error.json": 409,
+    "planning.json": 200,
+    "running.json": 200,
+    "succeeded.json": 200,
+    "failed.json": 200,
+    "result-pending.json": 202,
+    "result.json": 200,
+    "result-error.json": 409
+  },
+  "sources": [
+    {
+      "source_id": "demo-library",
+      "version": "1",
+      "file": "sources/demo-library.txt"
+    }
+  ],
+  "cases": [
+    {
+      "id": "E1",
+      "label": "区域或事件综述",
+      "operation": "events/summary",
+      "run_id": "run-E1",
+      "parent_run_id": null,
+      "result_type": "Summary",
+      "outcome": "succeeded"
+    },
+    {
+      "id": "E2",
+      "label": "多阶段变化分析",
+      "operation": "events/change",
+      "run_id": "run-E2",
+      "parent_run_id": null,
+      "result_type": "Changes",
+      "outcome": "succeeded"
+    },
+    {
+      "id": "E3",
+      "label": "多源交叉核验",
+      "operation": "events/verify",
+      "run_id": "run-E3",
+      "parent_run_id": null,
+      "result_type": "Verification",
+      "outcome": "succeeded"
+    },
+    {
+      "id": "R1",
+      "label": "前沿技术发现",
+      "operation": "research/discover",
+      "run_id": "run-R1",
+      "parent_run_id": null,
+      "result_type": "Discovery",
+      "outcome": "succeeded"
+    },
+    {
+      "id": "R2",
+      "label": "技术进展跟踪",
+      "operation": "research/track",
+      "run_id": "run-R2",
+      "parent_run_id": null,
+      "result_type": "Tracking",
+      "outcome": "succeeded"
+    },
+    {
+      "id": "R3",
+      "label": "文献与图表问答",
+      "operation": "research/qa",
+      "run_id": "run-R3",
+      "parent_run_id": null,
+      "result_type": "Answer",
+      "outcome": "succeeded"
+    },
+    {
+      "id": "R4",
+      "label": "技术方案比较",
+      "operation": "research/compare",
+      "run_id": "run-R4",
+      "parent_run_id": null,
+      "result_type": "Comparison",
+      "outcome": "succeeded"
+    },
+    {
+      "id": "G1",
+      "label": "空间要素分析",
+      "operation": "geo/overview",
+      "run_id": "run-G1",
+      "parent_run_id": null,
+      "result_type": "GeoAnswer",
+      "outcome": "succeeded"
+    },
+    {
+      "id": "G1-2",
+      "label": "空间要素分析（另一种模式）",
+      "operation": "geo/overview",
+      "run_id": "run-G1-2",
+      "parent_run_id": null,
+      "result_type": "GeoReport",
+      "outcome": "succeeded"
+    },
+    {
+      "id": "G2",
+      "label": "地理环境变化研判",
+      "operation": "geo/change",
+      "run_id": "run-G2",
+      "parent_run_id": null,
+      "result_type": "GeoReport",
+      "outcome": "succeeded"
+    },
+    {
+      "id": "G2-2",
+      "label": "地理环境变化研判（另一种模式）",
+      "operation": "geo/change",
+      "run_id": "run-G2-2",
+      "parent_run_id": null,
+      "result_type": "GeoAnswer",
+      "outcome": "succeeded"
+    },
+    {
+      "id": "R3-follow",
+      "label": "接着 R3 追问，沿用原资料，使用新的提交键和运行编号",
+      "operation": "research/qa",
+      "run_id": "run-R3-follow",
+      "parent_run_id": "run-R3",
+      "result_type": "Answer",
+      "outcome": "succeeded"
+    },
+    {
+      "id": "R3-failed",
+      "label": "缺少四月记录，规划时发现资料不足",
+      "operation": "research/qa",
+      "run_id": "run-R3-failed",
+      "parent_run_id": null,
+      "result_type": "Answer",
+      "outcome": "failed"
+    },
+    {
+      "id": "R3-conflict",
+      "label": "改了问题却沿用 R3 的提交键",
+      "operation": "research/qa",
+      "outcome": "rejected"
+    }
+  ]
+}

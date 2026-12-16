@@ -77,8 +77,10 @@ def _replay_node(spec, index, agent_id):
 
 
 def create_from_run(tx, task):
+    # A fixed skill template already binds published roles. It is not a newly planned team.
     if (
         task["request"]["task_type"] != "autonomous_analysis"
+        or task.get("snapshot", {}).get("downstream", {}).get("workflow_id")
         or task["status"] != "succeeded"
         or not (task.get("quality_verdict") or {}).get("passed")
         or (task.get("quality_verdict") or {}).get("hard_failures")
@@ -228,6 +230,7 @@ def evaluation_sample_eligible(task, repository):
         or task.get("task_case_phase")
         or not task.get("task_case_id")
         or task.get("request", {}).get("task_type") != "autonomous_analysis"
+        or task.get("snapshot", {}).get("downstream", {}).get("workflow_id")
         or not (task.get("autonomous_plan") or {}).get("steps")
     ):
         return False

@@ -756,43 +756,102 @@ def agent_action(agent_id, action, user, repository=None):
         return result
 
 
-def validate_nodes(nodes, tx, project_id):
-    ids = [n["id"] for n in nodes]
-    if len(set(ids)) != len(ids):
-        fail("invalid_graph", "节点ID重复")
+def order_workflow_nodes(nodes):
+    """Check common DAG constraints. Only planned flows require a single delivery node."""
+    ids = {n["id"] for n in nodes}
+    if len(ids) != len(nodes):
+        return [], [{"code": "duplicate_node_id", "message": "节点 ID 必须唯一"}]
+    errors = []
+    for node in nodes:
+        deps = node["depends_on"]
+        if len(set(deps)) != len(deps) or any(dep not in ids for dep in deps):
+            errors.append({"code": "invalid_dependency", "node": node["id"], "dependencies": deps})
+    if errors:
+        return [], errors
+    ordered = []
     completed = set()
     while len(completed) < len(nodes):
         ready = [n for n in nodes if n["id"] not in completed and set(n["depends_on"]) <= completed]
         if not ready:
-            fail("invalid_graph", "流程存在循环或缺失依赖")
-        for node in ready:
-            agent = tx.get("agents", node["agent_id"])
-            if not agent or agent["project_id"] != project_id or agent["status"] != "published":
-                fail("unpublished_dependency", "流程节点需要同项目已发布智能体")
-            allowed = {
-                "operation",
-                "select_fields",
-                "filter",
-                "sort_by",
-                "descending",
-                "deduplicate",
-                "max_chars",
-                "min_confidence",
-            }
-            config = node.get("config", {})
-            ToolParameters.model_validate(config)
-            if set(config) - allowed:
-                fail("invalid_config", "节点配置含未授权字段")
-            if config.get("operation", "normalize") not in {
-                "normalize",
-                "select",
-                "deduplicate",
-                "sort",
-                "filter",
-            }:
-                fail("invalid_config", "未登记的结构化操作")
-            node["agent_version"] = agent["current_version"]
-            completed.add(node["id"])
+            return [], [{"code": "dependency_cycle", "nodes": sorted(ids - completed)}]
+        completed.update(node["id"] for node in ready)
+        ordered.extend(ready)
+    return ordered, []
+
+
+def validate_nodes(nodes, tx, project_id):
+    ordered, errors = order_workflow_nodes(nodes)
+    if errors:
+        fail("invalid_graph", errors[0].get("message", "流程存在循环、重复或缺失依赖"))
+    for node in ordered:
+        agent = tx.get("agents", node["agent_id"])
+        if not agent or agent["project_id"] != project_id or agent["status"] != "published":
+            fail("unpublished_dependency", "流程节点需要同项目已发布智能体")
+        allowed = {
+            "operation",
+            "select_fields",
+            "filter",
+            "sort_by",
+            "descending",
+            "deduplicate",
+            "max_chars",
+            "min_confidence",
+        }
+        config = node.get("config", {})
+        ToolParameters.model_validate(config)
+        if set(config) - allowed:
+            fail("invalid_config", "节点配置含未授权字段")
+        if config.get("operation", "normalize") not in {
+            "normalize",
+            "select",
+            "deduplicate",
+            "sort",
+            "filter",
+        }:
+            fail("invalid_config", "未登记的结构化操作")
+        node["agent_version"] = agent["current_version"]
+
+
+def persist_workflow(tx, definition, user, *, publish):
+    """Write a validated definition and, on publication, its immutable version under the project lock."""
+    version = definition.get("current_version", 0)
+    template = definition.get("source") == "downstream_v1"
+    if publish:
+        if wid := definition.get("id"):
+            latest = max((v["version"] for v in tx.list("workflow_versions", definition_id=wid)), default=0)
+            if template and latest != version:
+                fail("revision_conflict", "流程已有更新版本，请重新读取", 409)
+            version = max(version, latest)
+        version += 1
+    row = tx.put(
+        "workflows", {**definition, "status": "published" if publish else "draft", "current_version": version}
+    )
+    wid = row["id"]
+    if publish:
+        snapshot = {
+            **row,
+            "id": f"{wid}:{version}",
+            "definition_id": wid,
+            "workflow_id": wid,
+            "version": version,
+        }
+        if template:
+            snapshot["checksum"] = digest(row["template"])
+        tx.put("workflow_versions", snapshot)
+    action = "workflow.published" if publish else "workflow.saved"
+    if template:
+        action = "workflow.v1.published"
+    audit(tx, row["project_id"], action, wid, user, {"version": version} if template else None)
+    return row
+
+
+def _editable_workflow(tx, workflow_id, user):
+    workflow = required("workflows", workflow_id, user, True, tx)
+    if workflow.get("source") == "downstream_v1":
+        fail("workflow_locked", "请通过 /v1/workflows 更新技能流程", 409)
+    if workflow.get("source") == "task_planning":
+        fail("generated_workflow_locked", "任务自动保存的执行版本只可查看", 409)
+    return workflow
 
 
 def save_workflow(body, user, workflow_id=None, repository=None):
@@ -800,47 +859,19 @@ def save_workflow(body, user, workflow_id=None, repository=None):
     body = WorkflowInput.model_validate(body).model_dump()
     with repository.transaction() as tx:
         project_access(body["project_id"], user, True, tx)
-        old = required("workflows", workflow_id, user, True, tx) if workflow_id else {}
-        if old.get("source") == "downstream_v1":
-            fail("workflow_locked", "请通过 /v1/workflows 更新技能流程", 409)
-        if old.get("source") == "task_planning":
-            fail("generated_workflow_locked", "任务自动保存的执行版本只可查看", 409)
+        old = _editable_workflow(tx, workflow_id, user) if workflow_id else {}
         if old and old["project_id"] != body["project_id"]:
             fail("immutable_project", "不能移动流程所属项目")
         validate_nodes(body["nodes"], tx, body["project_id"])
-        result = tx.put(
-            "workflows", {**old, **body, "status": "draft", "current_version": old.get("current_version", 0)}
-        )
-        audit(tx, body["project_id"], "workflow.saved", result["id"], user)
-        return result
+        return persist_workflow(tx, {**old, **body}, user, publish=False)
 
 
 def publish_workflow(workflow_id, user, repository=None):
     repository = repository or repo
     with repository.transaction() as tx:
-        workflow = required("workflows", workflow_id, user, True, tx)
-        if workflow.get("source") == "downstream_v1":
-            fail("workflow_locked", "请通过 /v1/workflows 更新技能流程", 409)
-        if workflow.get("source") == "task_planning":
-            fail("generated_workflow_locked", "任务自动保存的执行版本只可查看", 409)
+        workflow = _editable_workflow(tx, workflow_id, user)
         validate_nodes(workflow["nodes"], tx, workflow["project_id"])
-        next_version = (
-            max((v["version"] for v in tx.list("workflow_versions", definition_id=workflow_id)), default=0)
-            + 1
-        )
-        workflow.update(status="published", current_version=next_version)
-        tx.put(
-            "workflow_versions",
-            {
-                **workflow,
-                "id": f"{workflow_id}:{workflow['current_version']}",
-                "definition_id": workflow_id,
-                "version": workflow["current_version"],
-            },
-        )
-        tx.put("workflows", workflow)
-        audit(tx, workflow["project_id"], "workflow.published", workflow_id, user)
-        return workflow
+        return persist_workflow(tx, workflow, user, publish=True)
 
 
 def create_asset(body, user, repository=None, file_data=None, *, original_filename=None):
@@ -1183,6 +1214,7 @@ def create_task(body, user, repository=None, *, preflight=False, task_case_id=No
             ):
                 fail("budget_exhausted", "项目累计预算不可用，请检查费用与未决预留", 422)
         workflow = None
+        agents = None
         case_contract = None
         if body["task_type"] == "case_analysis":
             from ..casework.team import assigned_workflow, frozen_profile
@@ -1214,13 +1246,22 @@ def create_task(body, user, repository=None, *, preflight=False, task_case_id=No
                 fail("case_team_required", "协作组缺少已发布版本", 422)
         if body.get("workflow_id"):
             definition = required("workflows", body["workflow_id"], user, repository=tx)
-            if (
+            case = tx.get("task_cases", task_case_id) if task_case_id else None
+            config = (case or {}).get("downstream", {})
+            if config.get("workflow_id"):
+                from .v1 import workflows
+
+                workflow, agents = workflows.intake_snapshot(tx, case, body, user, inputs)
+            elif definition.get("source") == "downstream_v1":
+                fail("workflow_locked", "技能流程须通过 /v1 业务接口指定流程编号和版本运行", 409)
+            elif (
                 definition["project_id"] != body["project_id"]
                 or definition["status"] != "published"
                 or definition["task_type"] != body["task_type"]
             ):
                 fail("workflow_unavailable", "流程未发布、跨项目或与任务类型不匹配")
-            workflow = tx.get("workflow_versions", f"{definition['id']}:{definition['current_version']}")
+            else:
+                workflow = tx.get("workflow_versions", f"{definition['id']}:{definition['current_version']}")
             if definition.get("task_case_id") and definition["task_case_id"] != task_case_id:
                 fail("permission_denied", "任务级流程尚未通过跨任务复用评测", 403)
         if not workflow:
@@ -1254,15 +1295,18 @@ def create_task(body, user, repository=None, *, preflight=False, task_case_id=No
                 }
             else:
                 fail("no_compatible_agent", "没有同时满足执行模式、资料类型和工具授权的已发布智能体", 422)
-        for node in workflow["nodes"]:
-            definition = tx.get("agents", node["agent_id"])
-            if definition and definition.get("task_case_id") and definition["task_case_id"] != task_case_id:
-                fail("permission_denied", "任务级智能体不能用于其他任务", 403)
-            if not compatible_agent(
-                tx, tx.get("agents", node["agent_id"]), body, inputs, node.get("agent_version")
-            ):
-                fail("no_compatible_agent", "流程包含不匹配或未授权的智能体，请更新流程版本", 422)
-        agents = _freeze_agents(tx, workflow["nodes"], body["project_id"])
+        if agents is None:
+            for node in workflow["nodes"]:
+                definition = tx.get("agents", node["agent_id"])
+                if (
+                    definition
+                    and definition.get("task_case_id")
+                    and definition["task_case_id"] != task_case_id
+                ):
+                    fail("permission_denied", "任务级智能体不能用于其他任务", 403)
+                if not compatible_agent(tx, definition, body, inputs, node.get("agent_version")):
+                    fail("no_compatible_agent", "流程包含不匹配或未授权的智能体，请更新流程版本", 422)
+            agents = _freeze_agents(tx, workflow["nodes"], body["project_id"])
         if case_contract:
             from ..casework.team import verify_team
 

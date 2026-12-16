@@ -1,6 +1,6 @@
-# 航智下游接口字段手册
+# 航智下游接口字段手册 V1.1.0
 
-[联调步骤与错误处理](DOWNSTREAM_V1.md) · [OpenAPI 3.1](contracts/downstream-v1.openapi.json)
+[联调步骤与错误处理](DOWNSTREAM_V1.md) · [OpenAPI 3.1](contracts/downstream-v1.openapi.json) · [离线样例清单](examples/downstream-v1/manifest.json)
 
 所有编号均为字符串。文中的名称、编号、耗时和结果均为合成示例。请换成现场项目与目录中的实际值。表中“必返”表示必须存在该键，类型含 null 时可传空值。严格校验 JSON 类型和未知字段。
 
@@ -60,7 +60,7 @@
 }
 ```
 
-### 结果字段 · HTTP 200
+### 结果字段 · HTTP 200 · `result_type=Summary`
 
 `GET /v1/runs/run-E1/result`
 
@@ -151,7 +151,7 @@
 }
 ```
 
-### 结果字段 · HTTP 200
+### 结果字段 · HTTP 200 · `result_type=Changes`
 
 `GET /v1/runs/run-E2/result`
 
@@ -227,7 +227,7 @@
 }
 ```
 
-### 结果字段 · HTTP 200
+### 结果字段 · HTTP 200 · `result_type=Verification`
 
 `GET /v1/runs/run-E3/result`
 
@@ -309,7 +309,7 @@ tracking 给出跟踪对象，recommendations 给出下一步建议。
 }
 ```
 
-### 结果字段 · HTTP 200
+### 结果字段 · HTTP 200 · `result_type=Discovery`
 
 `GET /v1/runs/run-R1/result`
 
@@ -399,7 +399,7 @@ tracking 给出跟踪对象，recommendations 给出下一步建议。
 }
 ```
 
-### 结果字段 · HTTP 200
+### 结果字段 · HTTP 200 · `result_type=Tracking`
 
 `GET /v1/runs/run-R2/result`
 
@@ -462,7 +462,7 @@ tracking 给出跟踪对象，recommendations 给出下一步建议。
   "public_egress_authorized": true,
   "idempotency_key": "sample-R3",
   "question": "南园图书馆设有哪两个阅览区？",
-  "reference": "南园开放记录首句"
+  "reference": "南园开放记录的分区说明"
 }
 ```
 
@@ -475,7 +475,7 @@ tracking 给出跟踪对象，recommendations 给出下一步建议。
 }
 ```
 
-### 结果字段 · HTTP 200
+### 结果字段 · HTTP 200 · `result_type=Answer`
 
 `GET /v1/runs/run-R3/result`
 
@@ -496,7 +496,7 @@ tracking 给出跟踪对象，recommendations 给出下一步建议。
 {
   "answer": "东区和西区。",
   "method_source": null,
-  "data_source": "南园开放记录首句",
+  "data_source": "南园开放记录的分区说明",
   "records": []
 }
 ```
@@ -561,7 +561,7 @@ tracking 给出跟踪对象，recommendations 给出下一步建议。
 }
 ```
 
-### 结果字段 · HTTP 200
+### 结果字段 · HTTP 200 · `result_type=Comparison`
 
 `GET /v1/runs/run-R4/result`
 
@@ -680,7 +680,7 @@ tracking 给出跟踪对象，recommendations 给出下一步建议。
 }
 ```
 
-### 结果字段 · HTTP 200
+### 结果字段 · HTTP 200 · `result_type=GeoAnswer`
 
 `GET /v1/runs/run-G1/result`
 
@@ -738,7 +738,7 @@ tracking 给出跟踪对象，recommendations 给出下一步建议。
 }
 ```
 
-### 结果字段 · HTTP 200
+### 结果字段 · HTTP 200 · `result_type=GeoReport`
 
 `GET /v1/runs/run-G1-2/result`
 
@@ -842,7 +842,7 @@ tracking 给出跟踪对象，recommendations 给出下一步建议。
 }
 ```
 
-### 结果字段 · HTTP 200
+### 结果字段 · HTTP 200 · `result_type=GeoReport`
 
 `GET /v1/runs/run-G2/result`
 
@@ -906,7 +906,7 @@ tracking 给出跟踪对象，recommendations 给出下一步建议。
 }
 ```
 
-### 结果字段 · HTTP 200
+### 结果字段 · HTTP 200 · `result_type=GeoAnswer`
 
 `GET /v1/runs/run-G2-2/result`
 
@@ -936,7 +936,7 @@ tracking 给出跟踪对象，recommendations 给出下一步建议。
 
 `GET /v1/runs/{run_id}`
 
-终态为 succeeded、partial、failed、cancelled。非终态继续轮询。步骤执行成功与整体审核通过是两个不同的判据。
+用 operation 区分业务，用 parent_run_id 关联追问，用 result_type 选择结果结构。终态为 succeeded、partial、failed、cancelled。只有 succeeded 可取结果。不传 detail 也能读到任务关联字段和 missing。
 
 ### 请求参数
 
@@ -957,9 +957,12 @@ tracking 给出跟踪对象，recommendations 给出下一步建议。
 |---|---|---|---|
 | `run_id` | string | 是 | 本次运行的任务编号，查询及追问均使用此值 |
 | `status` | string | 是 | 当前平台状态，同键重放返回最新状态 |
+| `operation` | string | 是 | 提交时的业务路径，去掉 /v1/ 前缀，如 research/qa |
+| `parent_run_id` | string / null | 是 | 追问关联的上一次运行编号，首次提交为 null |
+| `result_type` | string | 是 | 本次 /result 成功响应的结构名，地理问答为 GeoAnswer，报告为 GeoReport |
 | `step` | string / null | 是 | 当前或最近一步，尚未启动时为 null |
 | `reason_code` | string / null | 是 | 异常原因码，正常为空 |
-| `missing` | array(string) | 是 | 执行中识别的资料缺口 |
+| `missing` | array(string) | 是 | 任务已知的资料缺口，成功后合并审核通过的最终结果中的缺失信息并去重 |
 | `steps` | array(object) | 是 | detail=true 时按执行时间返回含修订在内的实际步骤 |
 | `steps[].name` | string | 是 | 步骤名称 |
 | `steps[].status` | string | 是 | 步骤真实状态 |
@@ -978,6 +981,9 @@ tracking 给出跟踪对象，recommendations 给出下一步建议。
 {
   "run_id": "run-R3",
   "status": "succeeded",
+  "operation": "research/qa",
+  "parent_run_id": null,
+  "result_type": "Answer",
   "step": "证据分析",
   "reason_code": null,
   "missing": [],
@@ -1038,7 +1044,7 @@ tracking 给出跟踪对象，recommendations 给出下一步建议。
 {
   "answer": "东区和西区。",
   "method_source": null,
-  "data_source": "南园开放记录首句",
+  "data_source": "南园开放记录的分区说明",
   "records": []
 }
 ```
@@ -1203,11 +1209,11 @@ tracking 给出跟踪对象，recommendations 给出下一步建议。
 ]
 ```
 
-## 按描述生成未保存的草稿
+## 按描述生成可编辑草稿，不保存也不执行
 
 `POST /v1/workflows/draft`
 
-管理员或项目操作员生成可编辑草稿。按技能名、关键词和先后顺序本地匹配。并行或同时可生成分支与汇总节点。生成时不发布，不调用模型。
+管理员或项目操作员生成可编辑草稿。默认按技能名和关键词本地匹配。显式传 public_egress_authorized=true 时复用任务模型规划，可能计费，失败返回错误。两种方式都只返回图，不建任务、不执行、不发布。
 
 ### 请求参数
 
@@ -1216,6 +1222,7 @@ tracking 给出跟踪对象，recommendations 给出下一步建议。
 | `project_id` | string | 是 | 所属项目。最少字符 1。最多字符 100 |
 | `description` | string | 是 | 自然语言任务描述，支持技能名、先后和并行提示。最少字符 2。最多字符 1200 |
 | `agent_id` | string / null | 否 | 限定智能体，不填优先已发布文本分析智能体。最少字符 1。最多字符 100。默认 `null` |
+| `public_egress_authorized` | boolean | 否 | true 授权将公开描述和可用技能信息交给模型规划一次，省略或 false 按本地规则生成。默认 `false` |
 
 完整请求　`POST /v1/workflows/draft`
 
@@ -1223,6 +1230,16 @@ tracking 给出跟踪对象，recommendations 给出下一步建议。
 {
   "project_id": "demo-project",
   "description": "核对原文证据并回答问题"
+}
+```
+
+授权模型规划时的完整请求
+
+```json
+{
+  "project_id": "demo-project",
+  "description": "核对原文证据并回答问题",
+  "public_egress_authorized": true
 }
 ```
 
@@ -1284,7 +1301,7 @@ tracking 给出跟踪对象，recommendations 给出下一步建议。
 
 `POST /v1/workflows`
 
-管理员或项目操作员校验后保存首版。input 代表同一批冻结来源。连线传递前驱结果。节点仍可读取同一批已授权来源。
+管理员或项目操作员校验后保存首版。input 代表同一批冻结来源。连线传递前驱结果。执行时保留指定版本智能体的指令，追加本节点要求，按绑定的技能和授权工具运行。
 
 ### 请求参数
 

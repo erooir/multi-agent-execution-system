@@ -1,10 +1,11 @@
 # 航智平台 · 下游联调指南
 
-**接口版本 1.0.0　｜　2026-12-15　｜　联调版**
+**接口版本 1.1.0　｜　2026-12-16　｜　联调版**
 
-首次联调建议使用同一份合成资料跑通 R3 文献问答。双方先核对任务编号、状态、结果和原文位置，再扩展到其余业务、流程版本和算力配额。
+本轮由航智在本机运行，下游拿文件在自己的系统里试用，不需要访问航智机器。先用 R3 文献问答核对任务编号、状态、结果和原文位置，再按页面需要扩展到其他业务。以下字段是供双方确认的第一版约定。
 
 - [18 个操作的字段手册与完整 JSON 示例](DOWNSTREAM_REFERENCE.md)
+- [离线样例清单](examples/downstream-v1/manifest.json)列出 14 组请求和响应、各文件对应的 HTTP 状态及资料原文。均为合成示例，未调用模型。
 - [可导入 Apifox 或 Postman 的 OpenAPI 3.1 文件](contracts/downstream-v1.openapi.json)
 - [联调客户端](../scripts/smoke_downstream.py)和[合成资料与示例](../scripts/v1_examples.py)。两个文件放在同一目录，使用 Python 3.10 及以上版本，无需安装第三方包。
 
@@ -12,22 +13,26 @@
 
 | 负责方 | 联调前提供 | 联调时确认 |
 |---|---|---|
-| 航智平台 | 测试站点根地址、项目编号、独立的项目账号、公开来源键和版本、接口版本 | 登录正常，API 与 Worker 为同版，队列可领取，模型网关可用，预算充足 |
-| 下游 | 客户端出口与浏览器来源、调用语言、字段映射、超时和重试策略 | 保留会话，保存提交键与运行编号，区分 HTTP 受理和任务完成，正确渲染空值与数组 |
+| 航智平台 | 接口版本、字段手册、合成样例和来源对照表 | 按反馈在本机复现，注明用例、新旧运行编号、改动和复测范围，区分示例与实跑结果 |
+| 下游 | 页面或原型、业务编号、需要展示的字段和一份请求或期望结果 | 试读文件，回传用例号、字段路径、期望值、实际显示和截图，换包后复测 |
 | 资料提供方 | 获准用于联调及模型处理的资料、来源键、版本与出处 | 确认项目、来源版本和本轮使用范围。首轮只用随附合成数据 |
 
-平台将业务路由挂在站点根路径 `/v1/` 下。原登录路径是 `/api/auth/`，资料预登记和受控下载使用 `/api/v2/`。反向代理应将这些路径原样转发到同一平台，避免把 `/v1/` 转入静态网页或模型服务。API 和 Worker 必须连接同一份业务数据并使用相同的容量设置。仅替换接口文档不会使旧部署具备这些路由。
+### 下游拿到文件后怎么试
 
-优先由下游服务端发起请求。浏览器接入建议走同源代理，保留真实访问来源。登录凭据通过双方约定的独立安全渠道交付。仅向下游提供专用项目账号，不共享管理员密码、模型密钥、会话 Cookie 或环境配置。
+1. 打开 `docs/examples/downstream-v1/R3/`。按 `request.json`、`accepted.json`、`running.json`、`succeeded.json`、`result.json` 的顺序，核对提问、受理、处理中、完成和回答。只做展示时先读最后两份。引用按 `source_id + version` 在清单的 `sources` 中找原文，无需打开 `source_url`。
+2. 例如下游一条业务 `D-42` 可以有多次运行。首次提问记为 `run-R3`，原样重发仍是这个编号。追问看 `R3-follow`，新建一条 `run-R3-follow`，用 `parent_run_id=run-R3` 连回上一条。下游业务号保存在自己的对照表里。航智演示页普通任务的编号不能用来查 V1 结果。
+3. 用 `R3-failed` 检查缺资料时的提示，用 `R3-conflict` 检查改问题却沿用提交键时的报错。按用例回传不符的字段和截图。航智在本机复现并发回修订包，下游替换文件后复测原问题和一条已通过用例。双方交换的文件中不放账号凭据、Cookie、密钥或未授权原文。
 
-## 二、第一次联调按这个顺序做
+## 二、航智在本机验证接口的步骤
+
+本节供装有平台的一方使用。脚本只负责请求，不能启动平台。先确认本机 API 和 Worker 使用同版代码和同一份业务数据。仅试用样例的下游可直接看第三节。
 
 ### 1. 平台方登记合成资料
 
 在单独的联调项目中，由有写权限的项目操作员运行一次。下列命令在解压后的 `scripts` 目录中执行。将示例地址、项目 ID 和用户名替换成平台提供的实际值。每条命令运行时会提示输入密码。
 
 ```bash
-python smoke_downstream.py --base https://test.example.org --user project_operator --project demo-project --register-sample
+python smoke_downstream.py --base http://127.0.0.1:8000 --user project_operator --project demo-project --register-sample
 ```
 
 登记使用 `POST /api/v2/data-assets`，预期 HTTP 201。仅写入一条合成公开文本，不提交模型任务。该资料同时覆盖开放时间、分区变化、标签识别试验和来源核验。已有同名来源时，先由平台确认版本或另指定 `--source`。不要反复登记。
@@ -48,10 +53,10 @@ python smoke_downstream.py --base https://test.example.org --user project_operat
 
 业务请求里的 `source_ids` 使用上面的 `source_id`，例如 `["demo-library"]`。不要填资料表内部 ID、本机文件路径或网址。联调脚本会把该键对应的实际内容提交给模型，所以请先确认使用的确为这份合成资料。
 
-### 2. 下游先跑一条 R3
+### 2. 用本机测试账号先跑一条 R3
 
 ```bash
-python smoke_downstream.py --base https://test.example.org --user downstream_test --project demo-project --example R3 --key joint-r3-001 --authorize-public
+python smoke_downstream.py --base http://127.0.0.1:8000 --user downstream_test --project demo-project --example R3 --key joint-r3-001 --authorize-public
 ```
 
 脚本依次登录、提交、以原键重试、每 3 秒查进度、读取结果及引用，最后注销。`--authorize-public` 明确授权本轮公开资料交给平台配置的模型，可能产生模型费用。脚本不会更改配额或发布流程。相同内容和键应指向同一个运行编号。
@@ -65,12 +70,12 @@ python smoke_downstream.py --base https://test.example.org --user downstream_tes
 默认等待 300 秒。等待超时不会取消后台任务。使用本次真实编号继续查，不要换键重复提交。
 
 ```bash
-python smoke_downstream.py --base https://test.example.org --user downstream_test --run-id run-R3 --timeout 600
+python smoke_downstream.py --base http://127.0.0.1:8000 --user downstream_test --run-id run-R3 --timeout 600
 ```
 
-### 3. 手工调用或集成到下游服务
+### 3. 手工调用
 
-导入 OpenAPI 文件后设置测试根地址。业务提交使用 `Content-Type: application/json` 和 UTF-8。登录为现有公共入口，单独调用 `POST /api/auth/login`。请求的 username 和 password 均为现场分配的字符串。以下均为示意值。
+导入 OpenAPI 文件后设置本机根地址。业务提交使用 `Content-Type: application/json` 和 UTF-8。登录为现有公共入口，单独调用 `POST /api/auth/login`。请求的 username 和 password 均为本机测试账号的字符串。以下均为示意值。
 
 ```json
 {
@@ -99,6 +104,8 @@ python smoke_downstream.py --base https://test.example.org --user downstream_tes
 | 3 | `GET /v1/runs/{run_id}/result` | 成功后读取对应业务 JSON。尚未结束返回 202，继续查询原编号 |
 | 4 | `POST /api/auth/logout` | 调用结束后按客户端会话生命周期注销。空对象请求，成功返回 `{"ok":true}` |
 
+**进度与结果**　1.1.0 的进度新增 `operation`（如 `research/qa`）、`parent_run_id`（首轮为 null）和 `result_type`（如 `Answer`）。按结果类型选择字段手册中的对应结构，同一路径的地理问答为 `GeoAnswer`，报告为 `GeoReport`。成功后 `missing` 也包含最终审核通过的结果中注明的资料缺口，见 R2。以上字段不依赖 `detail=true`。受理响应和 `/result` 结构不变，脚本为方便核对会把结果、引用及运行信息一并打印。
+
 **权限分工**　requester、operator、admin 可发起模型任务。运行查询限任务所有者和获准管理员。项目成员可读取可编排技能及流程。operator 和 admin 可写流程及资料。共享算力读写限 admin。
 
 **资料与追问**　每轮显式提交 `public_egress_authorized=true`。首次推荐给出完整来源键列表。省略或传空数组时平台按项目公开来源名称和主题匹配，匹配不唯一时可能同时使用多份资料。指定键选择最近收到的可用版本。冻结后不跟随最新版本漂移。单次合计 1 至 32 份。相同版本的内容有冲突时需先核对。业务参数序列化后连同目标标题最多 7000 字符。
@@ -118,7 +125,7 @@ python smoke_downstream.py --base https://test.example.org --user downstream_tes
 
 ## 三、双方逐项签收
 
-先在下游客户端用字段手册中的 JSON 样例验证解析和展示，再在联调站逐个运行。脚本使用 `--example` 选择下表编号，首次提交每一项都换新键。示例只用于协议测试，现场结论必须以审核后的真实产物为准。
+下游用随包 JSON 验证解析和展示，航智按双方选定的用例在本机运行并回传结果。脚本使用 `--example` 选择下表编号，首次提交每一项都换新键。示例只用于协议测试，实际结论以审核后的真实产物为准。
 
 | 编号 | 接口 | 双方重点核对 |
 |---|---|---|
@@ -134,11 +141,15 @@ python smoke_downstream.py --base https://test.example.org --user downstream_tes
 
 ### 流程编排
 
-项目操作员查 `GET /v1/skills`，再用 `POST /v1/workflows/draft` 获取可编辑草稿。草稿根据技能名称和常用关键词在本地生成，须核对节点、连线和目标。以 `POST /v1/workflows` 保存首版，拿到 id 和 version。用 `GET /v1/workflows/{workflow_id}?include=skills` 读取，使用 `PUT /v1/workflows/{workflow_id}` 提交包含原 version 的完整编辑图。流程记录保留历史版本。重复提交旧版号应返回 409。
+项目操作员查 `GET /v1/skills`，再用 `POST /v1/workflows/draft` 获取可编辑草稿。省略 `public_egress_authorized` 或传 false 时，按技能名称和关键词在本地生成。传 true 时，将公开的任务描述和可用技能说明交给原任务规划模型，按项目授权绑定智能体和技能版本。只规划一次，可能计费，单次预算上限 1 元。两种方式都不创建任务、不执行、不保存。
+
+模型规划失败会返回错误，不自动改用本地规则。422 的 `invalid_draft_plan` 表示模型返回的图不符合要求，`no_skill` 表示没有可用技能，`budget_exhausted` 表示预算不足。503 时检查模型配置、服务或离线策略。重复请求可能重新计费。
+
+核对节点和连线后以 `POST /v1/workflows` 保存并发布首版，拿到 id 和 version。用 `GET /v1/workflows/{workflow_id}?include=skills` 读取，使用 `PUT /v1/workflows/{workflow_id}` 提交包含原 version 的完整编辑图。流程记录保留历史版本。重复提交旧版号应返回 409。平台的“流程与经验”可查看下游技能流程，修改通过 V1 接口完成。
 
 - `input` 代表本轮冻结资料，节点间传递前驱产物，不能用连线授予新的数据权限。分支条件按冻结资料的文件类型或模态判断。未激活分支会跳过，同一节点有多个上游时保留已激活的前驱。
 - 每个流程须有一个始终执行的最终汇总节点。多分支须汇合，禁止环路、孤立节点和未授权技能。`min_citations` 设置最少不同证据数，`review` 提供附加审核条件。
-- 在任一业务请求中同时填入 `workflow_id` 和 `workflow_version` 即可按指定版执行。使用前复核技能、权限和输入类型。省略两项时平台自主规划。下面是按首版模板执行的完整 R3 请求。
+- 在任一业务请求中同时填入 `workflow_id` 和 `workflow_version` 即可按指定版执行。节点保留所选智能体版本的原指令，追加该步要求，执行前复核技能、权限和输入类型。省略两项时平台自主规划。下面是按首版模板执行的完整 R3 请求。
 
 ```json
 {
@@ -198,4 +209,4 @@ python smoke_downstream.py --base https://test.example.org --user downstream_tes
 }
 ```
 
-**联调记录**　每项保留接口版本、现场构建号、测试时间及时区、项目编号、来源键与版本、提交键、run_id、HTTP 状态、任务终态、审核结论和一处可核实的引用。出现异常时双方按同一 run_id 查找服务与 Worker 记录。工单中删除凭据、Cookie、模型密钥及不必要的资料正文。
+**联调记录**　每项保留接口版本、用例号、下游业务号、来源键与版本、提交键、run_id、父编号、结果类型、HTTP 状态、任务终态及复测结论。文件试用时下游按用例反馈字段和截图。实跑异常由航智用真实 run_id 查本机记录。工单中删除凭据、Cookie、模型密钥及不必要的资料正文。

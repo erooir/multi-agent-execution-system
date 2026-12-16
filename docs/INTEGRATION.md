@@ -1,6 +1,6 @@
 # 航智上下游接入契约
 
-下游三类场景使用 [V1 联调指南](DOWNSTREAM_V1.md)、[18 个操作的字段与 JSON 示例](DOWNSTREAM_REFERENCE.md) 和 [OpenAPI 文件](contracts/downstream-v1.openapi.json)。原有上游及管理功能继续使用下文的 v2 路由。两者复用同一登录会话、项目授权、模型网关和任务队列。
+下游三类场景使用 [V1 联调指南](DOWNSTREAM_V1.md)、[18 个操作的字段与 JSON 示例](DOWNSTREAM_REFERENCE.md) 和 [OpenAPI 文件](contracts/downstream-v1.openapi.json)。异地试用先按[离线样例清单](examples/downstream-v1/manifest.json)读取文件。原有上游及管理功能继续使用下文的 v2 路由。两者复用同一登录会话、项目授权、模型网关和任务队列。
 
 所有服务默认仅监听127.0.0.1，部署到受控内网前应配置身份、成员和网络边界。API前缀/api/v2；认证使用/api/auth/login返回的HttpOnly会话。不能通过前端按钮代替权限验证。机器服务身份须作为独立受限账号配置，不共享管理员凭据。
 

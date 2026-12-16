@@ -1,0 +1,6 @@
+{
+  "detail": {
+    "code": "idempotency_conflict",
+    "message": "提交标识已使用，请核对请求或更换标识"
+  }
+}

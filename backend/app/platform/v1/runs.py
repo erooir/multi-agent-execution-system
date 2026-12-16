@@ -10,7 +10,6 @@ from .. import service as s
 from .. import task_cases as cases
 from .. import task_intake
 from ..runtime import canonical
-from . import workflows
 from .contracts import OPERATIONS, Strict, Submission, result_type, validate_result
 
 
@@ -35,9 +34,16 @@ class Evidence(Strict):
 
 
 class Progress(Accepted):
+    operation: str = Field(description="提交时的业务路径，去掉 /v1/ 前缀，如 research/qa")
+    parent_run_id: str | None = Field(description="追问关联的上一次运行编号，首次提交为 null")
+    result_type: str = Field(
+        description="本次 /result 成功响应的结构名，地理问答为 GeoAnswer，报告为 GeoReport"
+    )
     step: str | None = Field(description="当前或最近一步，尚未启动时为 null")
     reason_code: str | None = Field(description="异常原因码，正常为空")
-    missing: list[str] = Field(description="执行中识别的资料缺口")
+    missing: list[str] = Field(
+        description="任务已知的资料缺口，成功后合并审核通过的最终结果中的缺失信息并去重"
+    )
     steps: list[StepStatus] = Field(description="detail=true 时按执行时间返回含修订在内的实际步骤")
     citations: list[Evidence] = Field(description="detail=true 且审核通过时可见的出处")
 
@@ -65,7 +71,8 @@ def _artifact(tx, row, task):
         s.fail("result_unavailable", "任务未成功交付或产物校验失败", 409)
     config = row["downstream"]
     try:
-        return validate_result(config["operation"], config["params"], content.get("delivery"))
+        delivery = validate_result(config["operation"], config["params"], content.get("delivery"))
+        return {**content, "delivery": delivery}
     except ValueError:
         s.fail("contract_mismatch", "产物与约定的业务格式不符", 409)
 
@@ -82,7 +89,7 @@ def _inputs(tx, operation, body, user, cid, params):
             or prior["operation"] != operation
         ):
             s.fail("invalid_parent", "只允许在本人同项目、同业务下追问", 403)
-        previous = _artifact(tx, parent, task)
+        previous = _artifact(tx, parent, task)["delivery"]
         refs = list(parent["input_refs"])
         if operation.startswith("geo/") or operation == "research/track":
             for key in ("topic", "period", "periods"):
@@ -140,11 +147,6 @@ def submit(operation, body, user):
             return Accepted(run_id=cid, status=cases._status(tx, old))
         params = body.model_dump(exclude_none=True, exclude=set(Submission.model_fields))
         assets, goal = _inputs(tx, operation, body, user, cid, params)
-        if body.workflow_id:
-            graph = workflows.fetch(tx, body.workflow_id, user, body.workflow_version)
-            if graph.project_id != body.project_id:
-                s.fail("invalid_workflow", "流程不属于当前项目", 403)
-            workflows.compile_plan(tx, graph, assets)
         interactive = operation == "research/qa" or (operation.startswith("geo/") and "question" in params)
         config = {
             "operation": operation,
@@ -197,11 +199,13 @@ def progress(run_id, user, detail):
             tx.list("nodes", row["project_id"], task_id=task["id"]), key=lambda n: n.get("started_at") or ""
         )
         current = next((n for n in reversed(nodes) if n["status"] == "running"), nodes[-1] if nodes else None)
+        config = row["downstream"]
         citations = []
-        if detail and task["status"] == "succeeded":
-            _artifact(tx, row, task)
+        content = _artifact(tx, row, task) if task["status"] == "succeeded" else {}
+        missing = [*row.get("missing", []), *content.get("missing_information", [])]
+        if detail and content:
             sources = {a["id"]: a for a in task["snapshot"]["inputs"]}
-            for c in cases.view(tx, row, user)["result"]["citations"]:
+            for c in cases.result_citations(row, task, sources, content):
                 source = sources[c["source_id"]]
                 citations.append(
                     Evidence(
@@ -214,11 +218,14 @@ def progress(run_id, user, detail):
                 )
         return Progress(
             run_id=run_id,
+            operation=config["operation"],
+            parent_run_id=config.get("parent_run_id"),
+            result_type=result_type(config["operation"], config["params"]).__name__,
             status=task["status"],
             step=current["label"] if current else None,
             steps=[_step(n) for n in nodes] if detail else [],
             reason_code=task.get("reason_code"),
-            missing=row.get("missing", []),
+            missing=list(dict.fromkeys(missing)),
             citations=citations,
         )
 
@@ -228,4 +235,4 @@ def result(run_id, user):
         row, task = _load(tx, run_id, user)
         if task["status"] not in cases.TERMINAL:
             return Accepted(run_id=run_id, status=task["status"])
-        return _artifact(tx, row, task)
+        return _artifact(tx, row, task)["delivery"]

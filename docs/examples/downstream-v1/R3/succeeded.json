@@ -1,0 +1,27 @@
+{
+  "run_id": "run-R3",
+  "status": "succeeded",
+  "operation": "research/qa",
+  "parent_run_id": null,
+  "result_type": "Answer",
+  "step": "证据分析",
+  "reason_code": null,
+  "missing": [],
+  "steps": [
+    {
+      "name": "证据分析",
+      "status": "succeeded",
+      "elapsed_ms": 850,
+      "revision": 0
+    }
+  ],
+  "citations": [
+    {
+      "source_id": "demo-library",
+      "version": "1",
+      "location": "字符 7–25",
+      "excerpt": "南园图书馆设有东区和西区两个阅览区。",
+      "source_url": "/api/v2/task-cases/run-R3/sources/asset-1/download"
+    }
+  ]
+}

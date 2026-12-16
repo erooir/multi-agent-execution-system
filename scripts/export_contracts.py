@@ -61,7 +61,9 @@ def main():
         "candidate_evaluation": CandidateEvaluationInput,
     }.items():
         (output / f"{name}.schema.json").write_text(
-            json.dumps(model.model_json_schema(), ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+            json.dumps(model.model_json_schema(), ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+            newline="\n",
         )
     from backend.app.main import app
     from scripts.export_downstream import export
@@ -69,7 +71,7 @@ def main():
     export()
 
     (output / "openapi.json").write_text(
-        json.dumps(app.openapi(), ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        json.dumps(app.openapi(), ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n"
     )
 
 

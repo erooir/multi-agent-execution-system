@@ -1,0 +1,22 @@
+{
+  "project_id": "demo-project",
+  "source_ids": [
+    "demo-library"
+  ],
+  "public_egress_authorized": true,
+  "idempotency_key": "sample-G2",
+  "topic": "南园图书馆开放服务",
+  "periods": [
+    "2026-01-01/2026-01-28",
+    "2026-02-01/2026-02-28",
+    "2026-03-01/2026-03-28"
+  ],
+  "report": {
+    "topic": "南园分区开放情况",
+    "sections": [
+      "东区",
+      "西区"
+    ],
+    "length": 100
+  }
+}

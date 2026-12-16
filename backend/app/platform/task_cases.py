@@ -702,7 +702,9 @@ def start(case_id, user, repository):
                     "当前任意任务规划需要已配置模型；本地模式仅运行已接入的确定性分析能力",
                     422,
                 )
-            flow_id = _workflow(tx, row, _provision_generic(tx, row))
+            flow_id = row.get("downstream", {}).get("workflow_id") or _workflow(
+                tx, row, _provision_generic(tx, row)
+            )
         from .task_requirements import remaining_budget
 
         remaining = remaining_budget(row)
@@ -735,7 +737,8 @@ def start(case_id, user, repository):
         row["task_ids"].append(task["id"])
         row["status"] = task["status"]
         row = tx.put("task_cases", row)
-        nodes = task["snapshot"]["workflow"]["nodes"]
+        workflow = task["snapshot"]["workflow"]
+        nodes = workflow["nodes"]
         agents = {a["id"]: a for a in task["snapshot"]["agents"]}
         plan = {
             "id": task["id"] + ":intake",
@@ -744,8 +747,12 @@ def start(case_id, user, repository):
             "task_id": task["id"],
             "version": len(tx.list("plan_versions", row["project_id"], task_case_id=case_id)) + 1,
             "status": "frozen",
-            "reason": "匹配已验证分析能力" if code else "能力边界已冻结，执行前由模型制定具体步骤",
-            "steps": [
+            "reason": "已按指定版本绑定技能流程"
+            if workflow.get("source") == "downstream_v1"
+            else ("匹配已验证分析能力" if code else "能力边界已冻结，执行前由模型制定具体步骤"),
+            "steps": nodes
+            if workflow.get("source") == "downstream_v1"
+            else [
                 {
                     **node,
                     "tool_ids": [r["tool_id"] for r in agents[node["agent_id"]].get("tool_refs", [])],
@@ -1074,6 +1081,38 @@ def _generated_files(tx, row, task, content, sandbox_runs):
     return published
 
 
+def result_citations(row, task, sources, content):
+    """Map a task's citations to the frozen assets after checking source access."""
+    citations = []
+    for citation in content.get("citations", []):
+        asset = sources.get(citation.get("source_id"))
+        if not asset:
+            continue
+        checkpoint = task.get("tool_checkpoints", {}).get(citation.get("tool_call_id"), {})
+        page = (checkpoint.get("arguments") or {}).get("page")
+        base_url = f"/api/v2/task-cases/{row['id']}/sources/{asset['id']}/download"
+        citations.append(
+            {
+                "source_id": asset["id"],
+                "source": asset["name"],
+                "source_url": base_url + (f"#page={page}" if type(page) is int and page > 0 else ""),
+                "page": page if type(page) is int and page > 0 else None,
+                "location": f"第 {page} 页"
+                if page
+                else (
+                    f"字符 {citation['start']}–{citation['end']}"
+                    if "start" in citation
+                    else "可核验的工具计算或解析结果"
+                ),
+                "excerpt": str(citation.get("quote", "由工具执行记录及校验和定位此结果"))[:450],
+                "quote_truncated": len(str(citation.get("quote", ""))) > 450,
+                "tool_call_id": citation.get("tool_call_id"),
+                "kind": citation.get("kind"),
+            }
+        )
+    return citations
+
+
 def view(tx, row, user, *, summary=False):
     keys = [
         "id",
@@ -1254,39 +1293,9 @@ def view(tx, row, user, *, summary=False):
                 sources = {a["id"]: a for a in task["snapshot"]["inputs"]}
                 if task["request"]["task_type"] == "autonomous_analysis":
                     content = artifacts[-1].get("content") or {}
-                    citations = []
-                    for citation in content.get("citations", []):
-                        asset = sources.get(citation.get("source_id"))
-                        if not asset:
-                            continue
-                        checkpoint = task.get("tool_checkpoints", {}).get(citation.get("tool_call_id"), {})
-                        page = (checkpoint.get("arguments") or {}).get("page")
-                        base_url = f"/api/v2/task-cases/{row['id']}/sources/{asset['id']}/download"
-                        citations.append(
-                            {
-                                "source_id": asset["id"],
-                                "source": asset["name"],
-                                "source_url": base_url
-                                + (f"#page={page}" if type(page) is int and page > 0 else ""),
-                                "page": page if type(page) is int and page > 0 else None,
-                                "location": f"第 {page} 页"
-                                if page
-                                else (
-                                    f"字符 {citation['start']}–{citation['end']}"
-                                    if "start" in citation
-                                    else "可核验的工具计算或解析结果"
-                                ),
-                                "excerpt": str(citation.get("quote", "由工具执行记录及校验和定位此结果"))[
-                                    :450
-                                ],
-                                "quote_truncated": len(str(citation.get("quote", ""))) > 450,
-                                "tool_call_id": citation.get("tool_call_id"),
-                                "kind": citation.get("kind"),
-                            }
-                        )
                     out["result"] = {
                         "answer": content.get("text", ""),
-                        "citations": citations,
+                        "citations": result_citations(row, task, sources, content),
                         "tables": [],
                         "missing": content.get("missing_information", []),
                         "incomplete": task["status"] != "succeeded",
