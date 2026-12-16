@@ -59,6 +59,8 @@ def _available(tx, record):
     candidates = (
         [tx.get("data_assets", ref) for ref in record["input_refs"]]
         if record.get("edition_case_id")
+        else tx.project_sources(record["project_id"], record["source_ids"])
+        if record.get("downstream") and record.get("source_ids")
         else tx.list("data_assets", record["project_id"])
     )
     for asset in candidates:
@@ -297,7 +299,7 @@ def refresh_missing(tx, row):
     row["status"] = "awaiting_data" if row["missing"] else "ready"
 
 
-def create(body, user, repository):
+def create(body, user, repository, *, downstream=None):
     body = TaskCaseInput.model_validate(body).model_dump()
     _principal(user)
     with repository.transaction() as tx:
@@ -330,6 +332,29 @@ def create(body, user, repository):
             "missing": [],
             "ingest_tokens": [],
         }
+        if downstream:
+            row.update(
+                downstream=downstream,
+                input_refs=downstream["refs"],
+                intake={},
+                matched_case_id=None,
+                uses_project_edition=False,
+                requirements=[
+                    {
+                        "id": "sources",
+                        "title": "项目公开资料",
+                        "required": True,
+                        "description": "冻结的预登记来源",
+                        "formats": FORMATS,
+                        "fields": [],
+                        "status": "provided",
+                        "matched_asset_ids": downstream["refs"],
+                    }
+                ],
+            )
+            tx.put("task_cases", row)
+            s.audit(tx, row["project_id"], "task_case.created", cid, user)
+            return start(cid, user, tx)
         edition = project.get("scenario_edition")
         row["uses_project_edition"] = bool(edition)
         case = (
@@ -370,6 +395,7 @@ def _status(tx, row):
             task["status"] in TERMINAL
             and task.get("reason_code") == "insufficient_data"
             and row.get("execution_missing")
+            and not row.get("downstream")
         ):
             return "awaiting_data"
         return task["status"]
@@ -377,7 +403,7 @@ def _status(tx, row):
 
 
 def _editable(tx, row):
-    if _status(tx, row) not in EDITABLE:
+    if row.get("downstream") or _status(tx, row) not in EDITABLE:
         s.fail("task_case_locked", "任务执行中或已成功交付，不能更改冻结输入", 409)
 
 
@@ -648,7 +674,12 @@ def start(case_id, user, repository):
         project = tx.get("projects", row["project_id"])
         if project.get("scenario_edition") and row.get("matched_case_id") and not edition_code:
             s.fail("case_archived", "项目目录已更新，请用当前用例新建任务。", 409)
-        if row["mode"] == "cloud" and not edition_code and not row.get("requirements_analysis"):
+        if (
+            row["mode"] == "cloud"
+            and not edition_code
+            and not row.get("requirements_analysis")
+            and not row.get("downstream")
+        ):
             from .task_requirements import begin
 
             return view(tx, begin(tx, row, user), user)
@@ -690,10 +721,12 @@ def start(case_id, user, repository):
             "max_revisions": 2,
             "deadline_seconds": 1800,
             "allow_partial": not bool(edition_code),
-            "service_class": "interactive",
+            "service_class": row.get("downstream", {}).get("service_class", "interactive"),
             "idempotency_key": f"taskcase:{case_id}:{row['revision']}",
         }
         task = s.create_task(body, worker, tx, task_case_id=case_id)
+        if row.get("downstream"):
+            task["snapshot"]["downstream"] = row["downstream"]
         task.update(
             task_case_id=case_id, authorization={k: user[k] for k in ("id", "role", "username") if k in user}
         )

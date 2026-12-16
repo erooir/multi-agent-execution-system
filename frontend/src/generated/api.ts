@@ -1764,10 +1764,297 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/events/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 区域或事件综述 */
+        post: operations["events_summary_v1_events_summary_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/events/change": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 多阶段变化分析 */
+        post: operations["events_change_v1_events_change_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/events/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 多源交叉核验 */
+        post: operations["events_verify_v1_events_verify_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/research/discover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 前沿技术发现 */
+        post: operations["research_discover_v1_research_discover_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/research/track": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 技术进展跟踪 */
+        post: operations["research_track_v1_research_track_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/research/qa": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 文献与图表问答 */
+        post: operations["research_qa_v1_research_qa_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/research/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 技术方案比较 */
+        post: operations["research_compare_v1_research_compare_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/geo/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 空间要素分析 */
+        post: operations["geo_overview_v1_geo_overview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/geo/change": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 地理环境变化研判 */
+        post: operations["geo_change_v1_geo_change_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/runs/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查询进度、步骤和依据 */
+        get: operations["progress_v1_runs__run_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/runs/{run_id}/result": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查询审核通过的业务结果 */
+        get: operations["result_v1_runs__run_id__result_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/runtime": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查询共享任务并发配额 */
+        get: operations["capacity_v1_runtime_get"];
+        /** 按版本更新并发配额 */
+        put: operations["configure_v1_runtime_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/skills": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 按项目、智能体及技能查目录 */
+        get: operations["skills_v1_skills_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workflows/draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 按描述生成未保存的草稿 */
+        post: operations["draft_v1_workflows_draft_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workflows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 校验并保存首版技能流程 */
+        post: operations["create_v1_workflows_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workflows/{workflow_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取指定流程及可选技能 */
+        get: operations["workflow_v1_workflows__workflow_id__get"];
+        /** 按当前版本号保存下一版流程 */
+        put: operations["revise_v1_workflows__workflow_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** Accepted */
+        Accepted: {
+            /**
+             * Run Id
+             * @description 本次运行的任务编号，查询及追问均使用此值
+             */
+            run_id: string;
+            /**
+             * Status
+             * @description 当前平台状态，同键重放返回最新状态
+             */
+            status: string;
+        };
         /** AgentInput */
         AgentInput: {
             management_profile?: components["schemas"]["ManagementProfile"] | null;
@@ -1830,6 +2117,53 @@ export interface components {
                 [key: string]: components["schemas"]["ExecutorBinding"];
             };
         };
+        /** Allocation */
+        Allocation: {
+            /**
+             * Pool
+             * @description 资源池，当前仅支持 shared
+             * @constant
+             */
+            pool: "shared";
+            /**
+             * Revision
+             * @description 上次查询获得的版本字符串
+             */
+            revision: string;
+            /**
+             * Batch
+             * @description 批量任务最多同时运行数，0 表示暂停新领取
+             */
+            batch: number;
+            /**
+             * Interactive
+             * @description 交互任务最多同时运行数，0 表示暂停新领取
+             */
+            interactive: number;
+        };
+        /** Answer */
+        Answer: {
+            /**
+             * Answer
+             * @description 本轮答复
+             */
+            answer: string;
+            /**
+             * Method Source
+             * @description 方法、条款或附录出处，无此项时为 null
+             */
+            method_source: string | null;
+            /**
+             * Data Source
+             * @description 数据出处或页码、图表位置，无此项时为 null
+             */
+            data_source: string | null;
+            /**
+             * Records
+             * @description 可复算记录，纯文本问答仍返回空数组 []
+             */
+            records: components["schemas"]["Record"][];
+        };
         /** AnswerMap */
         AnswerMap: {
             /** Title */
@@ -1849,6 +2183,19 @@ export interface components {
             rows: (string | number | boolean | null)[][];
             /** Total Rows */
             total_rows: number;
+        };
+        /** Area */
+        Area: {
+            /**
+             * Area
+             * @description 分区名
+             */
+            area: string;
+            /**
+             * Summary
+             * @description 该分区的摘要
+             */
+            summary: string;
         };
         /** AssetInput */
         AssetInput: {
@@ -1999,6 +2346,29 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /** Capacity */
+        Capacity: {
+            /**
+             * Capacity
+             * @description 服务端允许的总任务槽位数
+             */
+            capacity: number;
+            /**
+             * Batch
+             * @description 批量上限，首次配置前为 null
+             */
+            batch: number | null;
+            /**
+             * Interactive
+             * @description 交互上限，首次配置前为 null
+             */
+            interactive: number | null;
+            /**
+             * Revision
+             * @description 当前版本，未配置为 0
+             */
+            revision: string;
+        };
         /** CaseDemoDraft */
         CaseDemoDraft: {
             /** Name */
@@ -2022,6 +2392,191 @@ export interface components {
             /** Verified Task Id */
             verified_task_id: string | null;
             request: components["schemas"]["CaseDemoDraft"] | null;
+        };
+        /** ChangeRequest */
+        ChangeRequest: {
+            /**
+             * Project Id
+             * @description 已授权项目编号
+             */
+            project_id: string;
+            /**
+             * Idempotency Key
+             * @description 本项目和账号内唯一的提交键，同内容重试沿用
+             */
+            idempotency_key: string;
+            /**
+             * Source Ids
+             * @description 预先登记的项目来源键，非路径。追问时只需给新增来源
+             */
+            source_ids?: string[];
+            /**
+             * Public Egress Authorized
+             * @description 每次必须显式为 true 才能提交模型任务，未授权拒绝外发
+             */
+            public_egress_authorized: boolean;
+            /**
+             * Parent Run Id
+             * @description 同项目、同账号、同业务的已完成运行编号。追问或补充时提供
+             */
+            parent_run_id?: string | null;
+            /**
+             * Workflow Id
+             * @description 已保存的技能流程编号，省略时由平台规划
+             */
+            workflow_id?: string | null;
+            /**
+             * Workflow Version
+             * @description 显式引用流程时必须指定的不可变版本
+             */
+            workflow_version?: number | null;
+            /**
+             * Service Class
+             * @description 默认问答走 interactive，其他走 batch
+             */
+            service_class?: ("batch" | "interactive") | null;
+            /**
+             * Topic
+             * @description 比较对象
+             */
+            topic: string;
+            /**
+             * Periods
+             * @description 至少两个比较时段，允许多期
+             */
+            periods: string[];
+            /**
+             * Question
+             * @description 具体比较问题或补充说明
+             */
+            question?: string | null;
+        };
+        /** Changes */
+        Changes: {
+            /**
+             * Changes
+             * @description 按阶段列出的变化事项
+             */
+            changes: string[];
+            /**
+             * Continuing
+             * @description 持续存在的现象
+             */
+            continuing: string[];
+            /**
+             * Judgment
+             * @description 总体判断和修订说明
+             */
+            judgment: string;
+        };
+        /** CompareRequest */
+        CompareRequest: {
+            /**
+             * Project Id
+             * @description 已授权项目编号
+             */
+            project_id: string;
+            /**
+             * Idempotency Key
+             * @description 本项目和账号内唯一的提交键，同内容重试沿用
+             */
+            idempotency_key: string;
+            /**
+             * Source Ids
+             * @description 预先登记的项目来源键，非路径。追问时只需给新增来源
+             */
+            source_ids?: string[];
+            /**
+             * Public Egress Authorized
+             * @description 每次必须显式为 true 才能提交模型任务，未授权拒绝外发
+             */
+            public_egress_authorized: boolean;
+            /**
+             * Parent Run Id
+             * @description 同项目、同账号、同业务的已完成运行编号。追问或补充时提供
+             */
+            parent_run_id?: string | null;
+            /**
+             * Workflow Id
+             * @description 已保存的技能流程编号，省略时由平台规划
+             */
+            workflow_id?: string | null;
+            /**
+             * Workflow Version
+             * @description 显式引用流程时必须指定的不可变版本
+             */
+            workflow_version?: number | null;
+            /**
+             * Service Class
+             * @description 默认问答走 interactive，其他走 batch
+             */
+            service_class?: ("batch" | "interactive") | null;
+            /**
+             * Schemes
+             * @description 待比较方案名称，至少两个
+             */
+            schemes: string[];
+            /**
+             * Metrics
+             * @description 按优先级从高到低给出指标名称
+             */
+            metrics: string[];
+            /**
+             * Question
+             * @description 评价要求，可注明目标值、单位和比较条件
+             */
+            question?: string | null;
+        };
+        /** Comparison */
+        Comparison: {
+            /**
+             * Comparison
+             * @description 每个方案与指标组合恰好一条
+             */
+            comparison: components["schemas"]["ComparisonItem"][];
+            /**
+             * Difference
+             * @description 差异、适用条件和可比性
+             */
+            difference: string;
+            /**
+             * Recommendation
+             * @description 综合评价建议及依据
+             */
+            recommendation: string;
+        };
+        /** ComparisonItem */
+        ComparisonItem: {
+            /**
+             * Scheme
+             * @description 与请求一致的方案名称
+             */
+            scheme: string;
+            /**
+             * Metric
+             * @description 与请求一致的指标名称
+             */
+            metric: string;
+            /**
+             * Value
+             * @description 原单位下的数值，百分数 78% 填 78，未知为 null
+             */
+            value: number | null;
+            /**
+             * Unit
+             * @description 计量单位，如 %、秒、件
+             */
+            unit: string;
+            /**
+             * Rate
+             * @description 百分比字符串，非百分比或未知为 null
+             */
+            rate: string | null;
+            /**
+             * Meets Target
+             * @description 是否达标，无依据或未设目标时为 null
+             */
+            meets_target: boolean | null;
         };
         /** ConfirmInterview */
         ConfirmInterview: {
@@ -2080,6 +2635,85 @@ export interface components {
              */
             description: string;
         };
+        /** Discovery */
+        Discovery: {
+            /**
+             * Direction
+             * @description 研究方向
+             */
+            direction: string;
+            /**
+             * Problem
+             * @description 研究问题
+             */
+            problem: string;
+            /**
+             * Methods
+             * @description 代表性方法
+             */
+            methods: string[];
+            /**
+             * Progress
+             * @description 进展和代表性成果
+             */
+            progress: string;
+            /**
+             * Tracking
+             * @description 后续需跟踪的对象或指标
+             */
+            tracking: string[];
+            /**
+             * Recommendations
+             * @description 建议采取的研究或核查动作
+             */
+            recommendations: string[];
+        };
+        /** Draft */
+        Draft: {
+            /**
+             * Project Id
+             * @description 所属项目
+             */
+            project_id: string;
+            /**
+             * Description
+             * @description 自然语言任务描述，支持技能名、先后和并行提示
+             */
+            description: string;
+            /**
+             * Agent Id
+             * @description 限定智能体，不填优先已发布文本分析智能体
+             */
+            agent_id?: string | null;
+        };
+        /** Evidence */
+        Evidence: {
+            /**
+             * Source Id
+             * @description 项目登记来源键
+             */
+            source_id: string;
+            /**
+             * Version
+             * @description 实际采用的冻结来源版本
+             */
+            version: string;
+            /**
+             * Location
+             * @description 页码、字符区间或计算依据
+             */
+            location: string;
+            /**
+             * Excerpt
+             * @description 引用片段，最多 450 字符，计算类为定位提示
+             */
+            excerpt: string;
+            /**
+             * Source Url
+             * @description 同源且需登录的资料下载路径
+             */
+            source_url: string;
+        };
         /** ExecutorBinding */
         ExecutorBinding: {
             /** Id */
@@ -2117,6 +2751,145 @@ export interface components {
             reason_code: string;
             /** Count */
             count: number;
+        };
+        /** GeoAnswer */
+        GeoAnswer: {
+            /**
+             * Profile
+             * @description 研究对象概况
+             */
+            profile: string;
+            /**
+             * Feature
+             * @description 所关注的要素
+             */
+            feature: string;
+            /**
+             * Location
+             * @description 资料中的位置说明
+             */
+            location: string;
+            /**
+             * Answer
+             * @description 问题答复
+             */
+            answer: string;
+            /**
+             * Sources
+             * @description 所依据的来源说明
+             */
+            sources: string[];
+        };
+        /** GeoChangeRequest */
+        GeoChangeRequest: {
+            /**
+             * Project Id
+             * @description 已授权项目编号
+             */
+            project_id: string;
+            /**
+             * Idempotency Key
+             * @description 本项目和账号内唯一的提交键，同内容重试沿用
+             */
+            idempotency_key: string;
+            /**
+             * Source Ids
+             * @description 预先登记的项目来源键，非路径。追问时只需给新增来源
+             */
+            source_ids?: string[];
+            /**
+             * Public Egress Authorized
+             * @description 每次必须显式为 true 才能提交模型任务，未授权拒绝外发
+             */
+            public_egress_authorized: boolean;
+            /**
+             * Parent Run Id
+             * @description 同项目、同账号、同业务的已完成运行编号。追问或补充时提供
+             */
+            parent_run_id?: string | null;
+            /**
+             * Workflow Id
+             * @description 已保存的技能流程编号，省略时由平台规划
+             */
+            workflow_id?: string | null;
+            /**
+             * Workflow Version
+             * @description 显式引用流程时必须指定的不可变版本
+             */
+            workflow_version?: number | null;
+            /**
+             * Service Class
+             * @description 默认问答走 interactive，其他走 batch
+             */
+            service_class?: ("batch" | "interactive") | null;
+            /**
+             * Topic
+             * @description 研究区域或对象，首次必填
+             */
+            topic?: string | null;
+            /**
+             * Question
+             * @description 问答时必填，与 report 二选一
+             */
+            question?: string | null;
+            /** @description 需要报告时传入，与 question 二选一 */
+            report?: components["schemas"]["Report"] | null;
+            /**
+             * Periods
+             * @description 首次至少两期，后续省略则继承原时段
+             */
+            periods?: string[] | null;
+        };
+        /** GeoReport */
+        GeoReport: {
+            /**
+             * Title
+             * @description 报告标题
+             */
+            title: string;
+            /**
+             * Summary
+             * @description 报告摘要
+             */
+            summary: string;
+            /**
+             * Sections
+             * @description 按指定章节顺序组织的正文
+             */
+            sections: components["schemas"]["Section"][];
+            /**
+             * Sources
+             * @description 所依据的来源说明
+             */
+            sources: string[];
+        };
+        /** Graph */
+        Graph: {
+            /**
+             * Project Id
+             * @description 工作流所属项目
+             */
+            project_id: string;
+            /**
+             * Name
+             * @description 流程名称
+             */
+            name: string;
+            /**
+             * Nodes
+             * @description 技能节点
+             */
+            nodes: components["schemas"]["Step"][];
+            /**
+             * Links
+             * @description 资料与上一步分析结果的连线
+             */
+            links: components["schemas"]["Link"][];
+            /**
+             * Delivery Node
+             * @description 唯一交付节点，须汇合全部处理分支并总是执行
+             */
+            delivery_node: string;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -2251,6 +3024,25 @@ export interface components {
              */
             definition: string;
         };
+        /** Link */
+        Link: {
+            /**
+             * From
+             * @description 上游节点 ID 或 input（冻结的项目资料）
+             */
+            from: string;
+            /**
+             * To
+             * @description 接收节点 ID
+             */
+            to: string;
+            /**
+             * Data Type
+             * @description input 传 sources，节点之间传 analysis
+             * @enum {string}
+             */
+            data_type: "sources" | "analysis";
+        };
         /** ManagementProfile */
         ManagementProfile: {
             /**
@@ -2378,6 +3170,109 @@ export interface components {
             workers: components["schemas"]["WorkerMetrics"];
             scheduling: components["schemas"]["SchedulingPolicy"];
         };
+        /** OverviewRequest */
+        OverviewRequest: {
+            /**
+             * Project Id
+             * @description 已授权项目编号
+             */
+            project_id: string;
+            /**
+             * Idempotency Key
+             * @description 本项目和账号内唯一的提交键，同内容重试沿用
+             */
+            idempotency_key: string;
+            /**
+             * Source Ids
+             * @description 预先登记的项目来源键，非路径。追问时只需给新增来源
+             */
+            source_ids?: string[];
+            /**
+             * Public Egress Authorized
+             * @description 每次必须显式为 true 才能提交模型任务，未授权拒绝外发
+             */
+            public_egress_authorized: boolean;
+            /**
+             * Parent Run Id
+             * @description 同项目、同账号、同业务的已完成运行编号。追问或补充时提供
+             */
+            parent_run_id?: string | null;
+            /**
+             * Workflow Id
+             * @description 已保存的技能流程编号，省略时由平台规划
+             */
+            workflow_id?: string | null;
+            /**
+             * Workflow Version
+             * @description 显式引用流程时必须指定的不可变版本
+             */
+            workflow_version?: number | null;
+            /**
+             * Service Class
+             * @description 默认问答走 interactive，其他走 batch
+             */
+            service_class?: ("batch" | "interactive") | null;
+            /**
+             * Topic
+             * @description 研究区域或对象，首次必填
+             */
+            topic?: string | null;
+            /**
+             * Question
+             * @description 问答时必填，与 report 二选一
+             */
+            question?: string | null;
+            /** @description 需要报告时传入，与 question 二选一 */
+            report?: components["schemas"]["Report"] | null;
+            /**
+             * Period
+             * @description 统一资料时段，首次必填，追问可继承
+             */
+            period?: string | null;
+            /**
+             * Reference
+             * @description 可选的资料图号、图斑编号或文字描述
+             */
+            reference?: string | null;
+        };
+        /** Progress */
+        Progress: {
+            /**
+             * Run Id
+             * @description 本次运行的任务编号，查询及追问均使用此值
+             */
+            run_id: string;
+            /**
+             * Status
+             * @description 当前平台状态，同键重放返回最新状态
+             */
+            status: string;
+            /**
+             * Step
+             * @description 当前或最近一步，尚未启动时为 null
+             */
+            step: string | null;
+            /**
+             * Reason Code
+             * @description 异常原因码，正常为空
+             */
+            reason_code: string | null;
+            /**
+             * Missing
+             * @description 执行中识别的资料缺口
+             */
+            missing: string[];
+            /**
+             * Steps
+             * @description detail=true 时按执行时间返回含修订在内的实际步骤
+             */
+            steps: components["schemas"]["StepStatus"][];
+            /**
+             * Citations
+             * @description detail=true 且审核通过时可见的出处
+             */
+            citations: components["schemas"]["Evidence"][];
+        };
         /** ProjectInput */
         ProjectInput: {
             /** Name */
@@ -2434,6 +3329,59 @@ export interface components {
             public_egress_authorized: true;
             /** Case Task Id */
             case_task_id?: string | null;
+        };
+        /** QARequest */
+        QARequest: {
+            /**
+             * Project Id
+             * @description 已授权项目编号
+             */
+            project_id: string;
+            /**
+             * Idempotency Key
+             * @description 本项目和账号内唯一的提交键，同内容重试沿用
+             */
+            idempotency_key: string;
+            /**
+             * Source Ids
+             * @description 预先登记的项目来源键，非路径。追问时只需给新增来源
+             */
+            source_ids?: string[];
+            /**
+             * Public Egress Authorized
+             * @description 每次必须显式为 true 才能提交模型任务，未授权拒绝外发
+             */
+            public_egress_authorized: boolean;
+            /**
+             * Parent Run Id
+             * @description 同项目、同账号、同业务的已完成运行编号。追问或补充时提供
+             */
+            parent_run_id?: string | null;
+            /**
+             * Workflow Id
+             * @description 已保存的技能流程编号，省略时由平台规划
+             */
+            workflow_id?: string | null;
+            /**
+             * Workflow Version
+             * @description 显式引用流程时必须指定的不可变版本
+             */
+            workflow_version?: number | null;
+            /**
+             * Service Class
+             * @description 默认问答走 interactive，其他走 batch
+             */
+            service_class?: ("batch" | "interactive") | null;
+            /**
+             * Question
+             * @description 本次问题，追问时只写新问题
+             */
+            question: string;
+            /**
+             * Reference
+             * @description 指定页、图、表或附录，如第 2 页表 1
+             */
+            reference?: string | null;
         };
         /** Quality */
         Quality: {
@@ -2522,6 +3470,128 @@ export interface components {
                 [key: string]: number;
             };
         };
+        /** Record */
+        Record: {
+            /**
+             * Scheme
+             * @description 方案或分组名称
+             */
+            scheme: string;
+            /**
+             * Total
+             * @description 样本总数
+             */
+            total: number;
+            /**
+             * Matched
+             * @description 符合条件的记录数
+             */
+            matched: number;
+            /**
+             * Rate
+             * @description matched / total 的百分比字符串，最多四位小数
+             */
+            rate: string;
+        };
+        /** Report */
+        Report: {
+            /**
+             * Topic
+             * @description 报告标题
+             */
+            topic: string;
+            /**
+             * Sections
+             * @description 章节名，按交付顺序填写
+             */
+            sections: string[];
+            /**
+             * Length
+             * @description 期望正文篇幅，按中文字符数计，为写作目标
+             */
+            length: number;
+        };
+        /** Revision */
+        Revision: {
+            /**
+             * Project Id
+             * @description 工作流所属项目
+             */
+            project_id: string;
+            /**
+             * Name
+             * @description 流程名称
+             */
+            name: string;
+            /**
+             * Nodes
+             * @description 技能节点
+             */
+            nodes: components["schemas"]["Step"][];
+            /**
+             * Links
+             * @description 资料与上一步分析结果的连线
+             */
+            links: components["schemas"]["Link"][];
+            /**
+             * Delivery Node
+             * @description 唯一交付节点，须汇合全部处理分支并总是执行
+             */
+            delivery_node: string;
+            /**
+             * Version
+             * @description 编辑基准版本，须与当前最新版本相符
+             */
+            version: number;
+        };
+        /** Saved */
+        Saved: {
+            /**
+             * Project Id
+             * @description 工作流所属项目
+             */
+            project_id: string;
+            /**
+             * Name
+             * @description 流程名称
+             */
+            name: string;
+            /**
+             * Nodes
+             * @description 技能节点
+             */
+            nodes: components["schemas"]["Step"][];
+            /**
+             * Links
+             * @description 资料与上一步分析结果的连线
+             */
+            links: components["schemas"]["Link"][];
+            /**
+             * Delivery Node
+             * @description 唯一交付节点，须汇合全部处理分支并总是执行
+             */
+            delivery_node: string;
+            /**
+             * Version
+             * @description 编辑基准版本，须与当前最新版本相符
+             */
+            version: number;
+            /**
+             * Id
+             * @description 流程编号
+             */
+            id: string;
+            /**
+             * Saved
+             * @description 已保存为不可变版本
+             */
+            saved: boolean;
+            /**
+             * Skills
+             * @description include=skills 时返回当前可选技能名称，版本和编号见技能目录
+             */
+            skills?: string[] | null;
+        };
         /** ScheduleInput */
         ScheduleInput: {
             /** Project Id */
@@ -2553,6 +3623,72 @@ export interface components {
             /** Order */
             order: string[];
         };
+        /** Section */
+        Section: {
+            /**
+             * Name
+             * @description 章节名
+             */
+            name: string;
+            /**
+             * Text
+             * @description 章节正文
+             */
+            text: string;
+        };
+        /** Skill */
+        Skill: {
+            /**
+             * Agent Id
+             * @description 发布智能体编号
+             */
+            agent_id: string;
+            /**
+             * Agent Name
+             * @description 智能体名称
+             */
+            agent_name: string;
+            /**
+             * Agent Version
+             * @description 不可变智能体版本
+             */
+            agent_version: number;
+            /**
+             * Skill Id
+             * @description 技能编号
+             */
+            skill_id: string;
+            /**
+             * Name
+             * @description 技能名称
+             */
+            name: string;
+            /**
+             * Version
+             * @description 技能包版本
+             */
+            version: string;
+            /**
+             * Description
+             * @description 用途
+             */
+            description: string;
+            /**
+             * Input Types
+             * @description 允许的来源模态
+             */
+            input_types: string[];
+            /**
+             * Output Type
+             * @description 交接结果类型
+             */
+            output_type: string;
+            /**
+             * Tools
+             * @description 该技能依赖的工具编号
+             */
+            tools: string[];
+        };
         /** SkillPublishInput */
         SkillPublishInput: {
             /** Tool Bindings */
@@ -2569,6 +3705,104 @@ export interface components {
              * @default 1.0.0
              */
             version: string;
+        };
+        /** Step */
+        Step: {
+            /**
+             * Id
+             * @description 图内唯一键，input 为保留字
+             */
+            id: string;
+            /**
+             * Label
+             * @description 节点名称
+             */
+            label: string;
+            /**
+             * Agent Id
+             * @description 同一项目中已发布的智能体编号
+             */
+            agent_id: string;
+            /**
+             * Agent Version
+             * @description 目录中的智能体版本
+             */
+            agent_version: number;
+            /**
+             * Skill Id
+             * @description 该智能体已获授权的技能编号
+             */
+            skill_id: string;
+            /**
+             * Skill Version
+             * @description 目录中的技能版本
+             */
+            skill_version: string;
+            /**
+             * Instructions
+             * @description 节点处理要求，不改变工具权限
+             */
+            instructions: string;
+            /**
+             * When
+             * @description 按冻结输入的模态或文件类型选择分支
+             * @default always
+             * @enum {string}
+             */
+            when: "always" | "has_text" | "has_table" | "has_image" | "has_pdf" | "has_audio" | "has_video";
+            /**
+             * Min Citations
+             * @description 本步需验证的最少不同引用数
+             * @default 1
+             */
+            min_citations: number;
+            /**
+             * Review
+             * @description 附加复核标准；独立审核仍由系统强制执行
+             * @default 结论可由资料支持
+             */
+            review: string;
+        };
+        /** StepStatus */
+        StepStatus: {
+            /**
+             * Name
+             * @description 步骤名称
+             */
+            name: string;
+            /**
+             * Status
+             * @description 步骤真实状态
+             */
+            status: string;
+            /**
+             * Elapsed Ms
+             * @description 耗时毫秒，未开始为 null
+             */
+            elapsed_ms: number | null;
+            /**
+             * Revision
+             * @description 从 0 开始的修订轮次
+             */
+            revision: number;
+        };
+        /** Summary */
+        Summary: {
+            /**
+             * Overview
+             * @description 总体综述
+             */
+            overview: string;
+            /**
+             * Areas
+             * @description 区域综述与事件综述都必须给出分区数组
+             */
+            areas: components["schemas"]["Area"][];
+            /**
+             * Pending
+             * @description 待核实事项，无则空数组
+             */
+            pending: string[];
         };
         /** TaskCaseInput */
         TaskCaseInput: {
@@ -2814,6 +4048,150 @@ export interface components {
              */
             version: number;
         };
+        /** TopicRequest */
+        TopicRequest: {
+            /**
+             * Project Id
+             * @description 已授权项目编号
+             */
+            project_id: string;
+            /**
+             * Idempotency Key
+             * @description 本项目和账号内唯一的提交键，同内容重试沿用
+             */
+            idempotency_key: string;
+            /**
+             * Source Ids
+             * @description 预先登记的项目来源键，非路径。追问时只需给新增来源
+             */
+            source_ids?: string[];
+            /**
+             * Public Egress Authorized
+             * @description 每次必须显式为 true 才能提交模型任务，未授权拒绝外发
+             */
+            public_egress_authorized: boolean;
+            /**
+             * Parent Run Id
+             * @description 同项目、同账号、同业务的已完成运行编号。追问或补充时提供
+             */
+            parent_run_id?: string | null;
+            /**
+             * Workflow Id
+             * @description 已保存的技能流程编号，省略时由平台规划
+             */
+            workflow_id?: string | null;
+            /**
+             * Workflow Version
+             * @description 显式引用流程时必须指定的不可变版本
+             */
+            workflow_version?: number | null;
+            /**
+             * Service Class
+             * @description 默认问答走 interactive，其他走 batch
+             */
+            service_class?: ("batch" | "interactive") | null;
+            /**
+             * Topic
+             * @description 综述对象或研究主题
+             */
+            topic: string;
+            /**
+             * Period
+             * @description 资料时段，省略按资料实际范围
+             */
+            period?: string | null;
+            /**
+             * Focus
+             * @description 按关注顺序列出需要覆盖的方面
+             */
+            focus?: string[] | null;
+        };
+        /** TrackRequest */
+        TrackRequest: {
+            /**
+             * Project Id
+             * @description 已授权项目编号
+             */
+            project_id: string;
+            /**
+             * Idempotency Key
+             * @description 本项目和账号内唯一的提交键，同内容重试沿用
+             */
+            idempotency_key: string;
+            /**
+             * Source Ids
+             * @description 预先登记的项目来源键，非路径。追问时只需给新增来源
+             */
+            source_ids?: string[];
+            /**
+             * Public Egress Authorized
+             * @description 每次必须显式为 true 才能提交模型任务，未授权拒绝外发
+             */
+            public_egress_authorized: boolean;
+            /**
+             * Parent Run Id
+             * @description 同项目、同账号、同业务的已完成运行编号。追问或补充时提供
+             */
+            parent_run_id?: string | null;
+            /**
+             * Workflow Id
+             * @description 已保存的技能流程编号，省略时由平台规划
+             */
+            workflow_id?: string | null;
+            /**
+             * Workflow Version
+             * @description 显式引用流程时必须指定的不可变版本
+             */
+            workflow_version?: number | null;
+            /**
+             * Service Class
+             * @description 默认问答走 interactive，其他走 batch
+             */
+            service_class?: ("batch" | "interactive") | null;
+            /**
+             * Topic
+             * @description 研究方向，首次必填，更新时可继承
+             */
+            topic?: string | null;
+            /**
+             * Periods
+             * @description 一个或多个跟踪期
+             */
+            periods?: string[] | null;
+            /**
+             * Question
+             * @description 需解释的变化或复测问题
+             */
+            question?: string | null;
+        };
+        /** Tracking */
+        Tracking: {
+            /**
+             * Previous
+             * @description 此前情况，缺少前期依据时为 null
+             */
+            previous: string | null;
+            /**
+             * Change
+             * @description 本期变化，无法比较时为 null
+             */
+            change: string | null;
+            /**
+             * Progress
+             * @description 当前路线、研究团队、结果与分歧
+             */
+            progress: string;
+            /**
+             * Replication
+             * @description 复测或复现结果，未提供时为 null
+             */
+            replication: string | null;
+            /**
+             * Revision
+             * @description 对原结论的修订，首次无原结论时为 null
+             */
+            revision: string | null;
+        };
         /** ValidationError */
         ValidationError: {
             /** Location */
@@ -2826,6 +4204,77 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /** Verification */
+        Verification: {
+            /**
+             * Finding
+             * @description 核验结论
+             */
+            finding: string;
+            /**
+             * Sources
+             * @description 所据资料说明，标注同源关系
+             */
+            sources: string[];
+            /**
+             * Confirmed
+             * @description 已核实事项
+             */
+            confirmed: string[];
+            /**
+             * Conflicts
+             * @description 相互矛盾或仍有争议的事项
+             */
+            conflicts: string[];
+        };
+        /** VerifyRequest */
+        VerifyRequest: {
+            /**
+             * Project Id
+             * @description 已授权项目编号
+             */
+            project_id: string;
+            /**
+             * Idempotency Key
+             * @description 本项目和账号内唯一的提交键，同内容重试沿用
+             */
+            idempotency_key: string;
+            /**
+             * Source Ids
+             * @description 预先登记的项目来源键，非路径。追问时只需给新增来源
+             */
+            source_ids?: string[];
+            /**
+             * Public Egress Authorized
+             * @description 每次必须显式为 true 才能提交模型任务，未授权拒绝外发
+             */
+            public_egress_authorized: boolean;
+            /**
+             * Parent Run Id
+             * @description 同项目、同账号、同业务的已完成运行编号。追问或补充时提供
+             */
+            parent_run_id?: string | null;
+            /**
+             * Workflow Id
+             * @description 已保存的技能流程编号，省略时由平台规划
+             */
+            workflow_id?: string | null;
+            /**
+             * Workflow Version
+             * @description 显式引用流程时必须指定的不可变版本
+             */
+            workflow_version?: number | null;
+            /**
+             * Service Class
+             * @description 默认问答走 interactive，其他走 batch
+             */
+            service_class?: ("batch" | "interactive") | null;
+            /**
+             * Question
+             * @description 待核对的陈述，允许多项，由智能体根据证据拆分
+             */
+            question: string;
         };
         /** WorkerMetrics */
         WorkerMetrics: {
@@ -6484,6 +7933,608 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+        };
+    };
+    events_summary_v1_events_summary_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TopicRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Accepted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    events_change_v1_events_change_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Accepted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    events_verify_v1_events_verify_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VerifyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Accepted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    research_discover_v1_research_discover_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TopicRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Accepted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    research_track_v1_research_track_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrackRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Accepted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    research_qa_v1_research_qa_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QARequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Accepted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    research_compare_v1_research_compare_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompareRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Accepted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    geo_overview_v1_geo_overview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OverviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Accepted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    geo_change_v1_geo_change_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GeoChangeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Accepted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    progress_v1_runs__run_id__get: {
+        parameters: {
+            query?: {
+                detail?: boolean;
+            };
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Progress"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    result_v1_runs__run_id__result_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Summary"] | components["schemas"]["Changes"] | components["schemas"]["Verification"] | components["schemas"]["Discovery"] | components["schemas"]["Tracking"] | components["schemas"]["Answer"] | components["schemas"]["Comparison"] | components["schemas"]["GeoAnswer"] | components["schemas"]["GeoReport"];
+                };
+            };
+            /** @description 运行尚未结束 */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Accepted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    capacity_v1_runtime_get: {
+        parameters: {
+            query?: {
+                pool?: "shared";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Capacity"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    configure_v1_runtime_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Allocation"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Capacity"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    skills_v1_skills_get: {
+        parameters: {
+            query: {
+                project_id: string;
+                agent_name?: string | null;
+                skill_name?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Skill"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    draft_v1_workflows_draft_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Draft"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Graph"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_v1_workflows_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Graph"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Saved"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    workflow_v1_workflows__workflow_id__get: {
+        parameters: {
+            query?: {
+                version?: number | null;
+                include?: "skills" | null;
+            };
+            header?: never;
+            path: {
+                workflow_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Saved"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revise_v1_workflows__workflow_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workflow_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Revision"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Saved"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

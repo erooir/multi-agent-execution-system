@@ -168,9 +168,11 @@ async def runtime_error(request: Request, exc: RuntimeError):
 
 
 from .platform.api import identity, router
+from .platform.v1.api import router as downstream_router
 
 app.include_router(identity)
 app.include_router(router)
+app.include_router(downstream_router)
 frontend_dist = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 if frontend_dist.exists():
     if (frontend_dist / "assets").exists():
@@ -178,7 +180,7 @@ if frontend_dist.exists():
 
     @app.get("/{path:path}", include_in_schema=False)
     async def frontend(path: str):
-        if path.startswith(("api/", "agents/", "teams/", "workflows/")):
+        if path.startswith(("api/", "v1/", "agents/", "teams/", "workflows/")):
             return JSONResponse(status_code=404, content={"detail": "接口不存在"})
         candidate = (frontend_dist / path).resolve()
         if candidate.is_relative_to(frontend_dist.resolve()) and candidate.is_file():

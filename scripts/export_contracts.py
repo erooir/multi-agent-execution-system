@@ -64,6 +64,9 @@ def main():
             json.dumps(model.model_json_schema(), ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
         )
     from backend.app.main import app
+    from scripts.export_downstream import export
+
+    export()
 
     (output / "openapi.json").write_text(
         json.dumps(app.openapi(), ensure_ascii=False, indent=2) + "\n", encoding="utf-8"

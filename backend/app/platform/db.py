@@ -216,6 +216,13 @@ class Repository:
         rows = [self._record(row) for row in self.connection.execute(query)]
         return [row for row in rows if all(row.get(k) == v for k, v in filters.items())]
 
+    def project_sources(self, project_id, keys):
+        """Fetch versions matching the requested upstream keys without loading unrelated file bodies."""
+        assets = tables["data_assets"]
+        source_id = json_scalar(self.engine, assets.c.payload, "source_id")
+        query = select(assets).where(assets.c.project_id == project_id, source_id.in_(keys))
+        return [self._record(row) for row in self.connection.execute(query)]
+
     def project_asset_revisions(self, project_id):
         """Return the same ordering as list(), without fetching asset document CLOBs."""
         if self.connection is None:
@@ -388,6 +395,27 @@ class Repository:
             service_class = func.coalesce(
                 json_scalar(self.engine, table.c.payload, "snapshot", "scheduling", "service_class"), "batch"
             )
+            from .v1.pool import current as pool_settings
+
+            limits = pool_settings(tx)
+            if limits["batch"] is not None:
+                # This count and the lease assignment share the configuration write lock.
+                interactive = tx.connection.scalar(
+                    select(func.count())
+                    .select_from(table)
+                    .where(
+                        ~table.c.status.in_(TERMINAL),
+                        table.c.lease_owner.is_not(None),
+                        table.c.lease_until >= current_time,
+                        service_class == "interactive",
+                    )
+                )
+                eligible = []
+                if interactive < limits["interactive"]:
+                    eligible.append("interactive")
+                if active - interactive < limits["batch"]:
+                    eligible.append("batch")
+                query = query.where(or_(table.c.cancel_requested == true(), service_class.in_(eligible)))
             aging_at = json_scalar(self.engine, table.c.payload, "snapshot", "scheduling", "aging_at")
             aged = or_(
                 aging_at <= claimed_at.isoformat(),

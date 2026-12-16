@@ -842,6 +842,18 @@ async def _cloud_tool_agent(execution, agent, previous, revision, permissions, i
     from .tool_trace import NodeDomainToolSession
 
     inherited = _verified_upstream_evidence(execution, previous)
+    snapshot = execution.task.get("snapshot", {})
+    downstream = snapshot.get("downstream")
+    flow = snapshot.get("workflow", {})
+    rule = downstream and next(
+        (n.get("v1_rule") for n in flow.get("nodes", []) if n["id"] == execution.active_node_id), None
+    )
+    delivering = downstream and flow.get("delivery_node") == execution.active_node_id
+    if delivering:
+        from .v1.contracts import agent_schema, result_type, validate_result
+
+        result_model = result_type(downstream["operation"], downstream["params"])
+        AgentTextResult = agent_schema(result_model)
 
     def check_tools():
         try:
@@ -906,12 +918,32 @@ async def _cloud_tool_agent(execution, agent, previous, revision, permissions, i
             "获准script.execute时可编写Python处理真实输入：读/inputs/manifest.json，结果写/outputs；"
             "不访问网络/主机/密钥，不安装包，不生成假数据。失败必须报告并据错误修改脚本，不用口述计算替代。"
         )
+    if delivering:
+        instructions += (
+            "\n最终节点顶层只允许四个键 text、citations、missing_information、delivery。"
+            "前三个是原有字段。delivery 必须是对象，内部仅允许下列业务字段，不含 citations。"
+            "delivery 中所有内容必须与 text 和真实引用一致，保留每个必需字段，不要编码成字符串。"
+            "方案和指标原样复制请求中的名称，每个组合恰好一行，不能添加任何其他字段。"
+            "报告标题、章节名和顺序须符合请求。以下仅为 delivery 的 JSON Schema。\n"
+            + canonical(result_model.model_json_schema())
+        )
     execution.update(
         "model.dispatched",
         {"purpose": "v2_tool_agent", "node_id": execution.active_node_id},
         in_flight={"purpose": "v2_tool_agent", "node_id": execution.active_node_id, "started_at": now()},
     )
     try:
+        if rule:
+            skill = await session.bindings()["get_skill_instructions"](skill_name=rule["skill_id"])
+            if not isinstance(skill, str):
+                raise TaskFailure("skill_unavailable", "指定的流程技能不可用")
+            prompt = canonical(
+                {
+                    "task": json.loads(prompt),
+                    "skill_reference": json.loads(skill)["instructions"],
+                    "minimum_citations": rule["min_citations"],
+                }
+            )
         with request_scope(
             execution.task["id"],
             execution.request["max_cost_cny"],
@@ -951,6 +983,7 @@ async def _cloud_tool_agent(execution, agent, previous, revision, permissions, i
             from pydantic import ValidationError
 
             allowed_fields = {
+                "delivery",
                 "text",
                 "citations",
                 "missing_information",
@@ -966,6 +999,10 @@ async def _cloud_tool_agent(execution, agent, previous, revision, permissions, i
                 "tool_call_id",
                 "result_checksum",
             }
+            if delivering:
+                schema = result_model.model_json_schema()
+                for part in [schema, *schema.get("$defs", {}).values()]:
+                    allowed_fields.update(part.get("properties", {}))
             contract_errors = (
                 [
                     ".".join(
@@ -993,6 +1030,13 @@ async def _cloud_tool_agent(execution, agent, previous, revision, permissions, i
         citation_repairs = _realign_unique_source_spans(
             execution, content, session.sources_read | inherited["source_refs"], revision
         )
+        if rule and len({canonical(c) for c in content.get("citations", [])}) < rule["min_citations"]:
+            contract_errors.append("insufficient_distinct_citations")
+        if delivering and content:
+            try:
+                validate_result(downstream["operation"], downstream["params"], content["delivery"])
+            except ValueError as exc:
+                contract_errors.append(str(exc)[:160])
         execution.update(
             "model.output_invalid" if contract_errors else "model.completed",
             {"purpose": "v2_tool_agent", "request_id": response.get("request_id")},
@@ -1916,6 +1960,17 @@ async def _review_output(execution: Execution, output: dict) -> dict:
             {
                 "goal": execution.request["goal"],
                 "criteria": execution.request.get("quality", {}),
+                **(
+                    {
+                        "workflow_criteria": [
+                            n["v1_rule"]["review"]
+                            for n in execution.task["snapshot"]["workflow"]["nodes"]
+                            if n.get("v1_rule")
+                        ]
+                    }
+                    if execution.task.get("snapshot", {}).get("downstream")
+                    else {}
+                ),
                 "artifact": output["content"],
                 "allowed_evidence_refs": output["source_refs"],
                 "required_output": {

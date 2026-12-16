@@ -801,6 +801,8 @@ def save_workflow(body, user, workflow_id=None, repository=None):
     with repository.transaction() as tx:
         project_access(body["project_id"], user, True, tx)
         old = required("workflows", workflow_id, user, True, tx) if workflow_id else {}
+        if old.get("source") == "downstream_v1":
+            fail("workflow_locked", "请通过 /v1/workflows 更新技能流程", 409)
         if old.get("source") == "task_planning":
             fail("generated_workflow_locked", "任务自动保存的执行版本只可查看", 409)
         if old and old["project_id"] != body["project_id"]:
@@ -817,6 +819,8 @@ def publish_workflow(workflow_id, user, repository=None):
     repository = repository or repo
     with repository.transaction() as tx:
         workflow = required("workflows", workflow_id, user, True, tx)
+        if workflow.get("source") == "downstream_v1":
+            fail("workflow_locked", "请通过 /v1/workflows 更新技能流程", 409)
         if workflow.get("source") == "task_planning":
             fail("generated_workflow_locked", "任务自动保存的执行版本只可查看", 409)
         validate_nodes(workflow["nodes"], tx, workflow["project_id"])

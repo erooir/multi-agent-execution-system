@@ -1,0 +1,201 @@
+# 航智平台 · 下游联调指南
+
+**接口版本 1.0.0　｜　2026-12-15　｜　联调版**
+
+首次联调建议使用同一份合成资料跑通 R3 文献问答。双方先核对任务编号、状态、结果和原文位置，再扩展到其余业务、流程版本和算力配额。
+
+- [18 个操作的字段手册与完整 JSON 示例](DOWNSTREAM_REFERENCE.md)
+- [可导入 Apifox 或 Postman 的 OpenAPI 3.1 文件](contracts/downstream-v1.openapi.json)
+- [联调客户端](../scripts/smoke_downstream.py)和[合成资料与示例](../scripts/v1_examples.py)。两个文件放在同一目录，使用 Python 3.10 及以上版本，无需安装第三方包。
+
+## 一、双方先交换什么
+
+| 负责方 | 联调前提供 | 联调时确认 |
+|---|---|---|
+| 航智平台 | 测试站点根地址、项目编号、独立的项目账号、公开来源键和版本、接口版本 | 登录正常，API 与 Worker 为同版，队列可领取，模型网关可用，预算充足 |
+| 下游 | 客户端出口与浏览器来源、调用语言、字段映射、超时和重试策略 | 保留会话，保存提交键与运行编号，区分 HTTP 受理和任务完成，正确渲染空值与数组 |
+| 资料提供方 | 获准用于联调及模型处理的资料、来源键、版本与出处 | 确认项目、来源版本和本轮使用范围。首轮只用随附合成数据 |
+
+平台将业务路由挂在站点根路径 `/v1/` 下。原登录路径是 `/api/auth/`，资料预登记和受控下载使用 `/api/v2/`。反向代理应将这些路径原样转发到同一平台，避免把 `/v1/` 转入静态网页或模型服务。API 和 Worker 必须连接同一份业务数据并使用相同的容量设置。仅替换接口文档不会使旧部署具备这些路由。
+
+优先由下游服务端发起请求。浏览器接入建议走同源代理，保留真实访问来源。登录凭据通过双方约定的独立安全渠道交付。仅向下游提供专用项目账号，不共享管理员密码、模型密钥、会话 Cookie 或环境配置。
+
+## 二、第一次联调按这个顺序做
+
+### 1. 平台方登记合成资料
+
+在单独的联调项目中，由有写权限的项目操作员运行一次。下列命令在解压后的 `scripts` 目录中执行。将示例地址、项目 ID 和用户名替换成平台提供的实际值。每条命令运行时会提示输入密码。
+
+```bash
+python smoke_downstream.py --base https://test.example.org --user project_operator --project demo-project --register-sample
+```
+
+登记使用 `POST /api/v2/data-assets`，预期 HTTP 201。仅写入一条合成公开文本，不提交模型任务。该资料同时覆盖开放时间、分区变化、标签识别试验和来源核验。已有同名来源时，先由平台确认版本或另指定 `--source`。不要反复登记。
+
+```json
+{
+  "project_id": "demo-project",
+  "name": "南园开放记录",
+  "source_id": "demo-library",
+  "source_version": "1",
+  "modality": "text",
+  "media_type": "text/plain",
+  "classification": "public",
+  "provenance": "合成联调资料",
+  "content": "合成联调资料。南园图书馆设有东区和西区两个阅览区。2026 年 1 至 3 月各月前 28 天，东区每月均开放，西区仅三月开放。公告与开放登记表均记载西区三月开放。馆内试验关注纸质标签识别。相同样本和照明条件下，甲方案使用模板匹配，识别率 80%，耗时 2 秒。乙方案使用轮廓匹配，识别率 90%，耗时 3 秒。尚未复测。"
+}
+```
+
+业务请求里的 `source_ids` 使用上面的 `source_id`，例如 `["demo-library"]`。不要填资料表内部 ID、本机文件路径或网址。联调脚本会把该键对应的实际内容提交给模型，所以请先确认使用的确为这份合成资料。
+
+### 2. 下游先跑一条 R3
+
+```bash
+python smoke_downstream.py --base https://test.example.org --user downstream_test --project demo-project --example R3 --key joint-r3-001 --authorize-public
+```
+
+脚本依次登录、提交、以原键重试、每 3 秒查进度、读取结果及引用，最后注销。`--authorize-public` 明确授权本轮公开资料交给平台配置的模型，可能产生模型费用。脚本不会更改配额或发布流程。相同内容和键应指向同一个运行编号。
+
+双方核对以下结果。
+
+1. 提交返回 HTTP 202 和非空 `run_id`。重复请求返回同一编号，后台只应存在一个任务。
+2. 进度最终为 `succeeded`。查询结果返回 HTTP 200，回答包含东区、西区，纯文本问题的 `records` 为 `[]`。不按措辞、耗时或步骤数逐字比对。
+3. 进度详情中 `citations` 指向 `demo-library` 和本次冻结版本，位置能在原文中核实。访问 `source_url` 要带同一项目账号的有效会话。
+
+默认等待 300 秒。等待超时不会取消后台任务。使用本次真实编号继续查，不要换键重复提交。
+
+```bash
+python smoke_downstream.py --base https://test.example.org --user downstream_test --run-id run-R3 --timeout 600
+```
+
+### 3. 手工调用或集成到下游服务
+
+导入 OpenAPI 文件后设置测试根地址。业务提交使用 `Content-Type: application/json` 和 UTF-8。登录为现有公共入口，单独调用 `POST /api/auth/login`。请求的 username 和 password 均为现场分配的字符串。以下均为示意值。
+
+```json
+{
+  "username": "downstream_test",
+  "password": "<现场输入>"
+}
+```
+
+成功响应为 HTTP 200。保存响应头 Set-Cookie 建立的 `workbench_session`，后续请求在同一会话发送。返回的 user 包含账号 ID、登录名、显示名和角色。
+
+```json
+{
+  "user": {
+    "id": "member-01",
+    "username": "downstream_test",
+    "name": "联调账号",
+    "role": "requester"
+  }
+}
+```
+
+| 顺序 | 请求 | 处理方式 |
+|---|---|---|
+| 1 | `POST /v1/research/qa` | 使用字段手册 R3 完整请求。将本地业务 ID、请求内容、提交键、接口路径及返回的 run_id 一并保存 |
+| 2 | `GET /v1/runs/{run_id}?detail=true` | 使用真实编号替换占位符。间隔 2 至 5 秒轮询，长任务可逐步增加间隔 |
+| 3 | `GET /v1/runs/{run_id}/result` | 成功后读取对应业务 JSON。尚未结束返回 202，继续查询原编号 |
+| 4 | `POST /api/auth/logout` | 调用结束后按客户端会话生命周期注销。空对象请求，成功返回 `{"ok":true}` |
+
+**权限分工**　requester、operator、admin 可发起模型任务。运行查询限任务所有者和获准管理员。项目成员可读取可编排技能及流程。operator 和 admin 可写流程及资料。共享算力读写限 admin。
+
+**资料与追问**　每轮显式提交 `public_egress_authorized=true`。首次推荐给出完整来源键列表。省略或传空数组时平台按项目公开来源名称和主题匹配，匹配不唯一时可能同时使用多份资料。指定键选择最近收到的可用版本。冻结后不跟随最新版本漂移。单次合计 1 至 32 份。相同版本的内容有冲突时需先核对。业务参数序列化后连同目标标题最多 7000 字符。
+
+追问使用同项目、同账号、同业务且已成功的 `parent_run_id`，换用新提交键。继承原始冻结资料并携带上一轮问题及结果摘录，摘录最多 1600 字符，随目标剩余长度缩短。只列新增来源。同键来源仍固定在上次版本，如需替换该来源的版本应重新发起首轮任务。原任务不改变。以下请求提交至 `POST /v1/research/qa`。
+
+```json
+{
+  "project_id": "demo-project",
+  "idempotency_key": "joint-r3-002",
+  "parent_run_id": "run-R3",
+  "source_ids": [],
+  "public_egress_authorized": true,
+  "question": "刚才提到的西区在哪一期开放？"
+}
+```
+
+## 三、双方逐项签收
+
+先在下游客户端用字段手册中的 JSON 样例验证解析和展示，再在联调站逐个运行。脚本使用 `--example` 选择下表编号，首次提交每一项都换新键。示例只用于协议测试，现场结论必须以审核后的真实产物为准。
+
+| 编号 | 接口 | 双方重点核对 |
+|---|---|---|
+| E1 | `POST /v1/events/summary` | 两类综述都给出 areas，包含东西两区 |
+| E2 | `POST /v1/events/change` | 一次传三期，区分新增变化和持续情况 |
+| E3 | `POST /v1/events/verify` | 由智能体拆分陈述，区分转述和独立资料 |
+| R1 | `POST /v1/research/discover` | tracking 与 recommendations 均为数组 |
+| R2 | `POST /v1/research/track` | 首次无基线允许空值，后续提交可引用父任务 |
+| R3 | `POST /v1/research/qa` | 纯文本 records 为 []。有计数时核对分子、分母和比例 |
+| R4 | `POST /v1/research/compare` | 两种方案 × 两项指标共四条，百分比与秒分别采用相应单位 |
+| G1、G1-2 | `POST /v1/geo/overview` | 分别验证问答和报告，报告标题、章节顺序与请求一致 |
+| G2、G2-2 | `POST /v1/geo/change` | 分别验证多期报告和问答，复用同一套结果格式 |
+
+### 流程编排
+
+项目操作员查 `GET /v1/skills`，再用 `POST /v1/workflows/draft` 获取可编辑草稿。草稿根据技能名称和常用关键词在本地生成，须核对节点、连线和目标。以 `POST /v1/workflows` 保存首版，拿到 id 和 version。用 `GET /v1/workflows/{workflow_id}?include=skills` 读取，使用 `PUT /v1/workflows/{workflow_id}` 提交包含原 version 的完整编辑图。流程记录保留历史版本。重复提交旧版号应返回 409。
+
+- `input` 代表本轮冻结资料，节点间传递前驱产物，不能用连线授予新的数据权限。分支条件按冻结资料的文件类型或模态判断。未激活分支会跳过，同一节点有多个上游时保留已激活的前驱。
+- 每个流程须有一个始终执行的最终汇总节点。多分支须汇合，禁止环路、孤立节点和未授权技能。`min_citations` 设置最少不同证据数，`review` 提供附加审核条件。
+- 在任一业务请求中同时填入 `workflow_id` 和 `workflow_version` 即可按指定版执行。使用前复核技能、权限和输入类型。省略两项时平台自主规划。下面是按首版模板执行的完整 R3 请求。
+
+```json
+{
+  "project_id": "demo-project",
+  "idempotency_key": "joint-flow-001",
+  "source_ids": ["demo-library"],
+  "public_egress_authorized": true,
+  "workflow_id": "17",
+  "workflow_version": 1,
+  "question": "南园图书馆设有哪两个阅览区？"
+}
+```
+
+### 共享算力
+
+在独立联调环境由管理员读取 `GET /v1/runtime?pool=shared`。记录总容量、当前上限及字符串 revision。`PUT /v1/runtime` 使用上次读取的版本。配额控制全平台共享池的并发任务数，不分配显存或变更模型服务器。两类上限总和不能超过容量，设为 0 暂停该类新任务领取。运行中的任务继续执行，修改对后续调度生效。首次配置前两个上限为 null，采用原有共享策略，提交后为固定上限。仅在准备启用分配时写入。已有数字配置的环境可用新 revision 写回原值。
+
+验收时分别提交 `service_class=batch` 与 `service_class=interactive`，观察排队与领取，确认在途任务未中断、旧 revision 返回 409、超总量返回 422。普通账号读写配额应返回 403。
+
+## 四、错误、重试和留痕
+
+| 情况 | 下游处理 |
+|---|---|
+| HTTP 202 | 已受理或运行未结束。用原 run_id 继续查 |
+| HTTP 401 / 403 | 检查登录、项目成员、角色、浏览器来源和本轮外发授权。会话过期用同一账号重新登录 |
+| HTTP 404 | 核对站点、路径、任务所属账号、项目和流程版本。HTTP 200 却返回 HTML 时检查代理路由 |
+| HTTP 409 | 读取 detail.code。提交冲突核对原键及请求体，版本冲突重读，来源不可用须重新核对授权。取结果冲突先查进度 |
+| HTTP 422 | 检查日期顺序、互斥字段、来源登记、节点连线与配额。参数校验错误可能返回 detail 数组，按 loc 指示定位 |
+| 请求超时或 5xx | 已知编号先查进度。提交响应丢失时使用完全相同的请求体和原键有限重试，不重复建单 |
+| partial / failed / cancelled | 终止轮询，保留 reason_code、missing 和步骤。解决资料或执行问题后换新键发起新任务。不得将其展示成成功 |
+
+常见非终态包括 accepted、planning、running、evaluating、revising。终态以运行 status 为准。步骤列表可能有多轮，revision 从 0 开始。任务处于非终态且没有步骤时，先查 Worker 是否在线、是否有可用槽位。通常使用两种错误结构。
+
+```json
+{
+  "detail": {
+    "code": "idempotency_conflict",
+    "message": "提交标识已使用，请核对请求或更换标识"
+  }
+}
+```
+
+```json
+{
+  "detail": [
+    {
+      "type": "missing",
+      "loc": ["body", "question"],
+      "msg": "Field required",
+      "input": {
+        "project_id": "demo-project",
+        "idempotency_key": "joint-bad-001",
+        "public_egress_authorized": true
+      }
+    }
+  ]
+}
+```
+
+**联调记录**　每项保留接口版本、现场构建号、测试时间及时区、项目编号、来源键与版本、提交键、run_id、HTTP 状态、任务终态、审核结论和一处可核实的引用。出现异常时双方按同一 run_id 查找服务与 Worker 记录。工单中删除凭据、Cookie、模型密钥及不必要的资料正文。

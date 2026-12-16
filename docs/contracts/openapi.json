@@ -4442,10 +4442,902 @@
           }
         }
       }
+    },
+    "/v1/events/summary": {
+      "post": {
+        "tags": [
+          "下游对接"
+        ],
+        "summary": "区域或事件综述",
+        "operationId": "events_summary_v1_events_summary_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TopicRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Accepted"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/events/change": {
+      "post": {
+        "tags": [
+          "下游对接"
+        ],
+        "summary": "多阶段变化分析",
+        "operationId": "events_change_v1_events_change_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Accepted"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/events/verify": {
+      "post": {
+        "tags": [
+          "下游对接"
+        ],
+        "summary": "多源交叉核验",
+        "operationId": "events_verify_v1_events_verify_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Accepted"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/research/discover": {
+      "post": {
+        "tags": [
+          "下游对接"
+        ],
+        "summary": "前沿技术发现",
+        "operationId": "research_discover_v1_research_discover_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TopicRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Accepted"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/research/track": {
+      "post": {
+        "tags": [
+          "下游对接"
+        ],
+        "summary": "技术进展跟踪",
+        "operationId": "research_track_v1_research_track_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrackRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Accepted"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/research/qa": {
+      "post": {
+        "tags": [
+          "下游对接"
+        ],
+        "summary": "文献与图表问答",
+        "operationId": "research_qa_v1_research_qa_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QARequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Accepted"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/research/compare": {
+      "post": {
+        "tags": [
+          "下游对接"
+        ],
+        "summary": "技术方案比较",
+        "operationId": "research_compare_v1_research_compare_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompareRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Accepted"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/geo/overview": {
+      "post": {
+        "tags": [
+          "下游对接"
+        ],
+        "summary": "空间要素分析",
+        "operationId": "geo_overview_v1_geo_overview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OverviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Accepted"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/geo/change": {
+      "post": {
+        "tags": [
+          "下游对接"
+        ],
+        "summary": "地理环境变化研判",
+        "operationId": "geo_change_v1_geo_change_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GeoChangeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Accepted"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/runs/{run_id}": {
+      "get": {
+        "tags": [
+          "下游对接"
+        ],
+        "summary": "查询进度、步骤和依据",
+        "operationId": "progress_v1_runs__run_id__get",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          },
+          {
+            "name": "detail",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Detail"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Progress"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/runs/{run_id}/result": {
+      "get": {
+        "tags": [
+          "下游对接"
+        ],
+        "summary": "查询审核通过的业务结果",
+        "operationId": "result_v1_runs__run_id__result_get",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Summary"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Changes"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Verification"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Discovery"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Tracking"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Answer"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Comparison"
+                    },
+                    {
+                      "$ref": "#/components/schemas/GeoAnswer"
+                    },
+                    {
+                      "$ref": "#/components/schemas/GeoReport"
+                    }
+                  ],
+                  "title": "Response Result V1 Runs  Run Id  Result Get"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "运行尚未结束",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Accepted"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/runtime": {
+      "get": {
+        "tags": [
+          "下游对接"
+        ],
+        "summary": "查询共享任务并发配额",
+        "operationId": "capacity_v1_runtime_get",
+        "parameters": [
+          {
+            "name": "pool",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "const": "shared",
+              "type": "string",
+              "default": "shared",
+              "title": "Pool"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Capacity"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "下游对接"
+        ],
+        "summary": "按版本更新并发配额",
+        "operationId": "configure_v1_runtime_put",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Allocation"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Capacity"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/skills": {
+      "get": {
+        "tags": [
+          "下游对接"
+        ],
+        "summary": "按项目、智能体及技能查目录",
+        "operationId": "skills_v1_skills_get",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "agent_name",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Agent Name"
+            }
+          },
+          {
+            "name": "skill_name",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Skill Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Skill"
+                  },
+                  "title": "Response Skills V1 Skills Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workflows/draft": {
+      "post": {
+        "tags": [
+          "下游对接"
+        ],
+        "summary": "按描述生成未保存的草稿",
+        "operationId": "draft_v1_workflows_draft_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Draft"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Graph"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workflows": {
+      "post": {
+        "tags": [
+          "下游对接"
+        ],
+        "summary": "校验并保存首版技能流程",
+        "operationId": "create_v1_workflows_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Graph"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Saved"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workflows/{workflow_id}": {
+      "get": {
+        "tags": [
+          "下游对接"
+        ],
+        "summary": "读取指定流程及可选技能",
+        "operationId": "workflow_v1_workflows__workflow_id__get",
+        "parameters": [
+          {
+            "name": "workflow_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workflow Id"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Version"
+            }
+          },
+          {
+            "name": "include",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "const": "skills",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Include"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Saved"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "下游对接"
+        ],
+        "summary": "按当前版本号保存下一版流程",
+        "operationId": "revise_v1_workflows__workflow_id__put",
+        "parameters": [
+          {
+            "name": "workflow_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workflow Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Revision"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Saved"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "Accepted": {
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "title": "Run Id",
+            "description": "本次运行的任务编号，查询及追问均使用此值"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "description": "当前平台状态，同键重放返回最新状态"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "run_id",
+          "status"
+        ],
+        "title": "Accepted"
+      },
       "AgentInput": {
         "properties": {
           "management_profile": {
@@ -4611,6 +5503,99 @@
         ],
         "title": "AgentInput"
       },
+      "Allocation": {
+        "properties": {
+          "pool": {
+            "type": "string",
+            "const": "shared",
+            "title": "Pool",
+            "description": "资源池，当前仅支持 shared"
+          },
+          "revision": {
+            "type": "string",
+            "pattern": "^[0-9]+$",
+            "title": "Revision",
+            "description": "上次查询获得的版本字符串"
+          },
+          "batch": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Batch",
+            "description": "批量任务最多同时运行数，0 表示暂停新领取"
+          },
+          "interactive": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Interactive",
+            "description": "交互任务最多同时运行数，0 表示暂停新领取"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "pool",
+          "revision",
+          "batch",
+          "interactive"
+        ],
+        "title": "Allocation"
+      },
+      "Answer": {
+        "properties": {
+          "answer": {
+            "type": "string",
+            "maxLength": 12000,
+            "minLength": 1,
+            "title": "Answer",
+            "description": "本轮答复"
+          },
+          "method_source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 12000,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Method Source",
+            "description": "方法、条款或附录出处，无此项时为 null"
+          },
+          "data_source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 12000,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Source",
+            "description": "数据出处或页码、图表位置，无此项时为 null"
+          },
+          "records": {
+            "items": {
+              "$ref": "#/components/schemas/Record"
+            },
+            "type": "array",
+            "title": "Records",
+            "description": "可复算记录，纯文本问答仍返回空数组 []"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "answer",
+          "method_source",
+          "data_source",
+          "records"
+        ],
+        "title": "Answer"
+      },
       "AnswerMap": {
         "properties": {
           "title": {
@@ -4681,6 +5666,31 @@
           "total_rows"
         ],
         "title": "AnswerTable"
+      },
+      "Area": {
+        "properties": {
+          "area": {
+            "type": "string",
+            "maxLength": 12000,
+            "minLength": 1,
+            "title": "Area",
+            "description": "分区名"
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 12000,
+            "minLength": 1,
+            "title": "Summary",
+            "description": "该分区的摘要"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "area",
+          "summary"
+        ],
+        "title": "Area"
       },
       "AssetInput": {
         "properties": {
@@ -5002,6 +6012,53 @@
         ],
         "title": "CapabilityCatalog"
       },
+      "Capacity": {
+        "properties": {
+          "capacity": {
+            "type": "integer",
+            "title": "Capacity",
+            "description": "服务端允许的总任务槽位数"
+          },
+          "batch": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batch",
+            "description": "批量上限，首次配置前为 null"
+          },
+          "interactive": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interactive",
+            "description": "交互上限，首次配置前为 null"
+          },
+          "revision": {
+            "type": "string",
+            "title": "Revision",
+            "description": "当前版本，未配置为 0"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "capacity",
+          "batch",
+          "interactive",
+          "revision"
+        ],
+        "title": "Capacity"
+      },
       "CaseDemoDraft": {
         "properties": {
           "name": {
@@ -5084,6 +6141,426 @@
           "request"
         ],
         "title": "CaseDemoSample"
+      },
+      "ChangeRequest": {
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Project Id",
+            "description": "已授权项目编号"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "maxLength": 140,
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "description": "本项目和账号内唯一的提交键，同内容重试沿用"
+          },
+          "source_ids": {
+            "items": {
+              "type": "string",
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 32,
+            "title": "Source Ids",
+            "description": "预先登记的项目来源键，非路径。追问时只需给新增来源"
+          },
+          "public_egress_authorized": {
+            "type": "boolean",
+            "title": "Public Egress Authorized",
+            "description": "每次必须显式为 true 才能提交模型任务，未授权拒绝外发"
+          },
+          "parent_run_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Run Id",
+            "description": "同项目、同账号、同业务的已完成运行编号。追问或补充时提供"
+          },
+          "workflow_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow Id",
+            "description": "已保存的技能流程编号，省略时由平台规划"
+          },
+          "workflow_version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow Version",
+            "description": "显式引用流程时必须指定的不可变版本"
+          },
+          "service_class": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "batch",
+                  "interactive"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Service Class",
+            "description": "默认问答走 interactive，其他走 batch"
+          },
+          "topic": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Topic",
+            "description": "比较对象"
+          },
+          "periods": {
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}/[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+            },
+            "type": "array",
+            "maxItems": 32,
+            "minItems": 2,
+            "title": "Periods",
+            "description": "至少两个比较时段，允许多期"
+          },
+          "question": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question",
+            "description": "具体比较问题或补充说明"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "project_id",
+          "idempotency_key",
+          "public_egress_authorized",
+          "topic",
+          "periods"
+        ],
+        "title": "ChangeRequest"
+      },
+      "Changes": {
+        "properties": {
+          "changes": {
+            "items": {
+              "type": "string",
+              "maxLength": 12000,
+              "minLength": 1
+            },
+            "type": "array",
+            "title": "Changes",
+            "description": "按阶段列出的变化事项"
+          },
+          "continuing": {
+            "items": {
+              "type": "string",
+              "maxLength": 12000,
+              "minLength": 1
+            },
+            "type": "array",
+            "title": "Continuing",
+            "description": "持续存在的现象"
+          },
+          "judgment": {
+            "type": "string",
+            "maxLength": 12000,
+            "minLength": 1,
+            "title": "Judgment",
+            "description": "总体判断和修订说明"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "changes",
+          "continuing",
+          "judgment"
+        ],
+        "title": "Changes"
+      },
+      "CompareRequest": {
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Project Id",
+            "description": "已授权项目编号"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "maxLength": 140,
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "description": "本项目和账号内唯一的提交键，同内容重试沿用"
+          },
+          "source_ids": {
+            "items": {
+              "type": "string",
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 32,
+            "title": "Source Ids",
+            "description": "预先登记的项目来源键，非路径。追问时只需给新增来源"
+          },
+          "public_egress_authorized": {
+            "type": "boolean",
+            "title": "Public Egress Authorized",
+            "description": "每次必须显式为 true 才能提交模型任务，未授权拒绝外发"
+          },
+          "parent_run_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Run Id",
+            "description": "同项目、同账号、同业务的已完成运行编号。追问或补充时提供"
+          },
+          "workflow_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow Id",
+            "description": "已保存的技能流程编号，省略时由平台规划"
+          },
+          "workflow_version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow Version",
+            "description": "显式引用流程时必须指定的不可变版本"
+          },
+          "service_class": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "batch",
+                  "interactive"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Service Class",
+            "description": "默认问答走 interactive，其他走 batch"
+          },
+          "schemes": {
+            "items": {
+              "type": "string",
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 16,
+            "minItems": 2,
+            "title": "Schemes",
+            "description": "待比较方案名称，至少两个"
+          },
+          "metrics": {
+            "items": {
+              "type": "string",
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 16,
+            "minItems": 1,
+            "title": "Metrics",
+            "description": "按优先级从高到低给出指标名称"
+          },
+          "question": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question",
+            "description": "评价要求，可注明目标值、单位和比较条件"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "project_id",
+          "idempotency_key",
+          "public_egress_authorized",
+          "schemes",
+          "metrics"
+        ],
+        "title": "CompareRequest"
+      },
+      "Comparison": {
+        "properties": {
+          "comparison": {
+            "items": {
+              "$ref": "#/components/schemas/ComparisonItem"
+            },
+            "type": "array",
+            "maxItems": 64,
+            "minItems": 2,
+            "title": "Comparison",
+            "description": "每个方案与指标组合恰好一条"
+          },
+          "difference": {
+            "type": "string",
+            "maxLength": 12000,
+            "minLength": 1,
+            "title": "Difference",
+            "description": "差异、适用条件和可比性"
+          },
+          "recommendation": {
+            "type": "string",
+            "maxLength": 12000,
+            "minLength": 1,
+            "title": "Recommendation",
+            "description": "综合评价建议及依据"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "comparison",
+          "difference",
+          "recommendation"
+        ],
+        "title": "Comparison"
+      },
+      "ComparisonItem": {
+        "properties": {
+          "scheme": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Scheme",
+            "description": "与请求一致的方案名称"
+          },
+          "metric": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Metric",
+            "description": "与请求一致的指标名称"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value",
+            "description": "原单位下的数值，百分数 78% 填 78，未知为 null"
+          },
+          "unit": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Unit",
+            "description": "计量单位，如 %、秒、件"
+          },
+          "rate": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(100(\\.0{1,4})?|([0-9]|[1-9][0-9])(\\.[0-9]{1,4})?)%$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rate",
+            "description": "百分比字符串，非百分比或未知为 null"
+          },
+          "meets_target": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Meets Target",
+            "description": "是否达标，无依据或未设目标时为 null"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "scheme",
+          "metric",
+          "value",
+          "unit",
+          "rate",
+          "meets_target"
+        ],
+        "title": "ComparisonItem"
       },
       "ConfirmInterview": {
         "properties": {
@@ -5194,6 +6671,150 @@
         ],
         "title": "ConnectorInput"
       },
+      "Discovery": {
+        "properties": {
+          "direction": {
+            "type": "string",
+            "maxLength": 12000,
+            "minLength": 1,
+            "title": "Direction",
+            "description": "研究方向"
+          },
+          "problem": {
+            "type": "string",
+            "maxLength": 12000,
+            "minLength": 1,
+            "title": "Problem",
+            "description": "研究问题"
+          },
+          "methods": {
+            "items": {
+              "type": "string",
+              "maxLength": 12000,
+              "minLength": 1
+            },
+            "type": "array",
+            "title": "Methods",
+            "description": "代表性方法"
+          },
+          "progress": {
+            "type": "string",
+            "maxLength": 12000,
+            "minLength": 1,
+            "title": "Progress",
+            "description": "进展和代表性成果"
+          },
+          "tracking": {
+            "items": {
+              "type": "string",
+              "maxLength": 12000,
+              "minLength": 1
+            },
+            "type": "array",
+            "title": "Tracking",
+            "description": "后续需跟踪的对象或指标"
+          },
+          "recommendations": {
+            "items": {
+              "type": "string",
+              "maxLength": 12000,
+              "minLength": 1
+            },
+            "type": "array",
+            "title": "Recommendations",
+            "description": "建议采取的研究或核查动作"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "direction",
+          "problem",
+          "methods",
+          "progress",
+          "tracking",
+          "recommendations"
+        ],
+        "title": "Discovery"
+      },
+      "Draft": {
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Project Id",
+            "description": "所属项目"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 1200,
+            "minLength": 2,
+            "title": "Description",
+            "description": "自然语言任务描述，支持技能名、先后和并行提示"
+          },
+          "agent_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Id",
+            "description": "限定智能体，不填优先已发布文本分析智能体"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "project_id",
+          "description"
+        ],
+        "title": "Draft"
+      },
+      "Evidence": {
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "title": "Source Id",
+            "description": "项目登记来源键"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "description": "实际采用的冻结来源版本"
+          },
+          "location": {
+            "type": "string",
+            "title": "Location",
+            "description": "页码、字符区间或计算依据"
+          },
+          "excerpt": {
+            "type": "string",
+            "title": "Excerpt",
+            "description": "引用片段，最多 450 字符，计算类为定位提示"
+          },
+          "source_url": {
+            "type": "string",
+            "title": "Source Url",
+            "description": "同源且需登录的资料下载路径"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "source_id",
+          "version",
+          "location",
+          "excerpt",
+          "source_url"
+        ],
+        "title": "Evidence"
+      },
       "ExecutorBinding": {
         "properties": {
           "id": {
@@ -5289,6 +6910,317 @@
           "count"
         ],
         "title": "FailureCount"
+      },
+      "GeoAnswer": {
+        "properties": {
+          "profile": {
+            "type": "string",
+            "maxLength": 12000,
+            "minLength": 1,
+            "title": "Profile",
+            "description": "研究对象概况"
+          },
+          "feature": {
+            "type": "string",
+            "maxLength": 12000,
+            "minLength": 1,
+            "title": "Feature",
+            "description": "所关注的要素"
+          },
+          "location": {
+            "type": "string",
+            "maxLength": 12000,
+            "minLength": 1,
+            "title": "Location",
+            "description": "资料中的位置说明"
+          },
+          "answer": {
+            "type": "string",
+            "maxLength": 12000,
+            "minLength": 1,
+            "title": "Answer",
+            "description": "问题答复"
+          },
+          "sources": {
+            "items": {
+              "type": "string",
+              "maxLength": 12000,
+              "minLength": 1
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Sources",
+            "description": "所依据的来源说明"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "profile",
+          "feature",
+          "location",
+          "answer",
+          "sources"
+        ],
+        "title": "GeoAnswer"
+      },
+      "GeoChangeRequest": {
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Project Id",
+            "description": "已授权项目编号"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "maxLength": 140,
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "description": "本项目和账号内唯一的提交键，同内容重试沿用"
+          },
+          "source_ids": {
+            "items": {
+              "type": "string",
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 32,
+            "title": "Source Ids",
+            "description": "预先登记的项目来源键，非路径。追问时只需给新增来源"
+          },
+          "public_egress_authorized": {
+            "type": "boolean",
+            "title": "Public Egress Authorized",
+            "description": "每次必须显式为 true 才能提交模型任务，未授权拒绝外发"
+          },
+          "parent_run_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Run Id",
+            "description": "同项目、同账号、同业务的已完成运行编号。追问或补充时提供"
+          },
+          "workflow_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow Id",
+            "description": "已保存的技能流程编号，省略时由平台规划"
+          },
+          "workflow_version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow Version",
+            "description": "显式引用流程时必须指定的不可变版本"
+          },
+          "service_class": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "batch",
+                  "interactive"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Service Class",
+            "description": "默认问答走 interactive，其他走 batch"
+          },
+          "topic": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Topic",
+            "description": "研究区域或对象，首次必填"
+          },
+          "question": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question",
+            "description": "问答时必填，与 report 二选一"
+          },
+          "report": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Report"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "需要报告时传入，与 question 二选一"
+          },
+          "periods": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}/[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+                },
+                "type": "array",
+                "maxItems": 32,
+                "minItems": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Periods",
+            "description": "首次至少两期，后续省略则继承原时段"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "project_id",
+          "idempotency_key",
+          "public_egress_authorized"
+        ],
+        "title": "GeoChangeRequest"
+      },
+      "GeoReport": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 12000,
+            "minLength": 1,
+            "title": "Title",
+            "description": "报告标题"
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 12000,
+            "minLength": 1,
+            "title": "Summary",
+            "description": "报告摘要"
+          },
+          "sections": {
+            "items": {
+              "$ref": "#/components/schemas/Section"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Sections",
+            "description": "按指定章节顺序组织的正文"
+          },
+          "sources": {
+            "items": {
+              "type": "string",
+              "maxLength": 12000,
+              "minLength": 1
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Sources",
+            "description": "所依据的来源说明"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "title",
+          "summary",
+          "sections",
+          "sources"
+        ],
+        "title": "GeoReport"
+      },
+      "Graph": {
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Project Id",
+            "description": "工作流所属项目"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name",
+            "description": "流程名称"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/Step"
+            },
+            "type": "array",
+            "maxItems": 16,
+            "minItems": 1,
+            "title": "Nodes",
+            "description": "技能节点"
+          },
+          "links": {
+            "items": {
+              "$ref": "#/components/schemas/Link"
+            },
+            "type": "array",
+            "maxItems": 128,
+            "minItems": 1,
+            "title": "Links",
+            "description": "资料与上一步分析结果的连线"
+          },
+          "delivery_node": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Delivery Node",
+            "description": "唯一交付节点，须汇合全部处理分支并总是执行"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "project_id",
+          "name",
+          "nodes",
+          "links",
+          "delivery_node"
+        ],
+        "title": "Graph"
       },
       "HTTPValidationError": {
         "properties": {
@@ -5618,6 +7550,41 @@
         ],
         "title": "LatencyMetrics"
       },
+      "Link": {
+        "properties": {
+          "from": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "From",
+            "description": "上游节点 ID 或 input（冻结的项目资料）"
+          },
+          "to": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "To",
+            "description": "接收节点 ID"
+          },
+          "data_type": {
+            "type": "string",
+            "enum": [
+              "sources",
+              "analysis"
+            ],
+            "title": "Data Type",
+            "description": "input 传 sources，节点之间传 analysis"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "from",
+          "to",
+          "data_type"
+        ],
+        "title": "Link"
+      },
       "ManagementProfile": {
         "properties": {
           "business": {
@@ -5937,6 +7904,245 @@
         ],
         "title": "OperationalMetrics"
       },
+      "OverviewRequest": {
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Project Id",
+            "description": "已授权项目编号"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "maxLength": 140,
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "description": "本项目和账号内唯一的提交键，同内容重试沿用"
+          },
+          "source_ids": {
+            "items": {
+              "type": "string",
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 32,
+            "title": "Source Ids",
+            "description": "预先登记的项目来源键，非路径。追问时只需给新增来源"
+          },
+          "public_egress_authorized": {
+            "type": "boolean",
+            "title": "Public Egress Authorized",
+            "description": "每次必须显式为 true 才能提交模型任务，未授权拒绝外发"
+          },
+          "parent_run_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Run Id",
+            "description": "同项目、同账号、同业务的已完成运行编号。追问或补充时提供"
+          },
+          "workflow_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow Id",
+            "description": "已保存的技能流程编号，省略时由平台规划"
+          },
+          "workflow_version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow Version",
+            "description": "显式引用流程时必须指定的不可变版本"
+          },
+          "service_class": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "batch",
+                  "interactive"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Service Class",
+            "description": "默认问答走 interactive，其他走 batch"
+          },
+          "topic": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Topic",
+            "description": "研究区域或对象，首次必填"
+          },
+          "question": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question",
+            "description": "问答时必填，与 report 二选一"
+          },
+          "report": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Report"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "需要报告时传入，与 question 二选一"
+          },
+          "period": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}/[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period",
+            "description": "统一资料时段，首次必填，追问可继承"
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference",
+            "description": "可选的资料图号、图斑编号或文字描述"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "project_id",
+          "idempotency_key",
+          "public_egress_authorized"
+        ],
+        "title": "OverviewRequest"
+      },
+      "Progress": {
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "title": "Run Id",
+            "description": "本次运行的任务编号，查询及追问均使用此值"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "description": "当前平台状态，同键重放返回最新状态"
+          },
+          "step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step",
+            "description": "当前或最近一步，尚未启动时为 null"
+          },
+          "reason_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason Code",
+            "description": "异常原因码，正常为空"
+          },
+          "missing": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Missing",
+            "description": "执行中识别的资料缺口"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/StepStatus"
+            },
+            "type": "array",
+            "title": "Steps",
+            "description": "detail=true 时按执行时间返回含修订在内的实际步骤"
+          },
+          "citations": {
+            "items": {
+              "$ref": "#/components/schemas/Evidence"
+            },
+            "type": "array",
+            "title": "Citations",
+            "description": "detail=true 且审核通过时可见的出处"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "run_id",
+          "status",
+          "step",
+          "reason_code",
+          "missing",
+          "steps",
+          "citations"
+        ],
+        "title": "Progress"
+      },
       "ProjectInput": {
         "properties": {
           "name": {
@@ -6074,6 +8280,127 @@
           "public_egress_authorized"
         ],
         "title": "PublicEvidenceRequest"
+      },
+      "QARequest": {
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Project Id",
+            "description": "已授权项目编号"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "maxLength": 140,
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "description": "本项目和账号内唯一的提交键，同内容重试沿用"
+          },
+          "source_ids": {
+            "items": {
+              "type": "string",
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 32,
+            "title": "Source Ids",
+            "description": "预先登记的项目来源键，非路径。追问时只需给新增来源"
+          },
+          "public_egress_authorized": {
+            "type": "boolean",
+            "title": "Public Egress Authorized",
+            "description": "每次必须显式为 true 才能提交模型任务，未授权拒绝外发"
+          },
+          "parent_run_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Run Id",
+            "description": "同项目、同账号、同业务的已完成运行编号。追问或补充时提供"
+          },
+          "workflow_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow Id",
+            "description": "已保存的技能流程编号，省略时由平台规划"
+          },
+          "workflow_version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow Version",
+            "description": "显式引用流程时必须指定的不可变版本"
+          },
+          "service_class": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "batch",
+                  "interactive"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Service Class",
+            "description": "默认问答走 interactive，其他走 batch"
+          },
+          "question": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Question",
+            "description": "本次问题，追问时只写新问题"
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference",
+            "description": "指定页、图、表或附录，如第 2 页表 1"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "project_id",
+          "idempotency_key",
+          "public_egress_authorized",
+          "question"
+        ],
+        "title": "QARequest"
       },
       "Quality": {
         "properties": {
@@ -6316,6 +8643,233 @@
         ],
         "title": "QueueMetrics"
       },
+      "Record": {
+        "properties": {
+          "scheme": {
+            "type": "string",
+            "maxLength": 12000,
+            "minLength": 1,
+            "title": "Scheme",
+            "description": "方案或分组名称"
+          },
+          "total": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Total",
+            "description": "样本总数"
+          },
+          "matched": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Matched",
+            "description": "符合条件的记录数"
+          },
+          "rate": {
+            "type": "string",
+            "pattern": "^(100(\\.0{1,4})?|([0-9]|[1-9][0-9])(\\.[0-9]{1,4})?)%$",
+            "title": "Rate",
+            "description": "matched / total 的百分比字符串，最多四位小数"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "scheme",
+          "total",
+          "matched",
+          "rate"
+        ],
+        "title": "Record"
+      },
+      "Report": {
+        "properties": {
+          "topic": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Topic",
+            "description": "报告标题"
+          },
+          "sections": {
+            "items": {
+              "type": "string",
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 16,
+            "minItems": 1,
+            "title": "Sections",
+            "description": "章节名，按交付顺序填写"
+          },
+          "length": {
+            "type": "integer",
+            "maximum": 4000.0,
+            "minimum": 1.0,
+            "title": "Length",
+            "description": "期望正文篇幅，按中文字符数计，为写作目标"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "topic",
+          "sections",
+          "length"
+        ],
+        "title": "Report"
+      },
+      "Revision": {
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Project Id",
+            "description": "工作流所属项目"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name",
+            "description": "流程名称"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/Step"
+            },
+            "type": "array",
+            "maxItems": 16,
+            "minItems": 1,
+            "title": "Nodes",
+            "description": "技能节点"
+          },
+          "links": {
+            "items": {
+              "$ref": "#/components/schemas/Link"
+            },
+            "type": "array",
+            "maxItems": 128,
+            "minItems": 1,
+            "title": "Links",
+            "description": "资料与上一步分析结果的连线"
+          },
+          "delivery_node": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Delivery Node",
+            "description": "唯一交付节点，须汇合全部处理分支并总是执行"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version",
+            "description": "编辑基准版本，须与当前最新版本相符"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "project_id",
+          "name",
+          "nodes",
+          "links",
+          "delivery_node",
+          "version"
+        ],
+        "title": "Revision"
+      },
+      "Saved": {
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Project Id",
+            "description": "工作流所属项目"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name",
+            "description": "流程名称"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/Step"
+            },
+            "type": "array",
+            "maxItems": 16,
+            "minItems": 1,
+            "title": "Nodes",
+            "description": "技能节点"
+          },
+          "links": {
+            "items": {
+              "$ref": "#/components/schemas/Link"
+            },
+            "type": "array",
+            "maxItems": 128,
+            "minItems": 1,
+            "title": "Links",
+            "description": "资料与上一步分析结果的连线"
+          },
+          "delivery_node": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Delivery Node",
+            "description": "唯一交付节点，须汇合全部处理分支并总是执行"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version",
+            "description": "编辑基准版本，须与当前最新版本相符"
+          },
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "流程编号"
+          },
+          "saved": {
+            "type": "boolean",
+            "title": "Saved",
+            "description": "已保存为不可变版本"
+          },
+          "skills": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skills",
+            "description": "include=skills 时返回当前可选技能名称，版本和编号见技能目录"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "project_id",
+          "name",
+          "nodes",
+          "links",
+          "delivery_node",
+          "version",
+          "id",
+          "saved"
+        ],
+        "title": "Saved"
+      },
       "ScheduleInput": {
         "properties": {
           "project_id": {
@@ -6396,6 +8950,106 @@
         ],
         "title": "SchedulingPolicy"
       },
+      "Section": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 12000,
+            "minLength": 1,
+            "title": "Name",
+            "description": "章节名"
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 12000,
+            "minLength": 1,
+            "title": "Text",
+            "description": "章节正文"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "text"
+        ],
+        "title": "Section"
+      },
+      "Skill": {
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "title": "Agent Id",
+            "description": "发布智能体编号"
+          },
+          "agent_name": {
+            "type": "string",
+            "title": "Agent Name",
+            "description": "智能体名称"
+          },
+          "agent_version": {
+            "type": "integer",
+            "title": "Agent Version",
+            "description": "不可变智能体版本"
+          },
+          "skill_id": {
+            "type": "string",
+            "title": "Skill Id",
+            "description": "技能编号"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "技能名称"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "description": "技能包版本"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description",
+            "description": "用途"
+          },
+          "input_types": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Input Types",
+            "description": "允许的来源模态"
+          },
+          "output_type": {
+            "type": "string",
+            "title": "Output Type",
+            "description": "交接结果类型"
+          },
+          "tools": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Tools",
+            "description": "该技能依赖的工具编号"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "agent_id",
+          "agent_name",
+          "agent_version",
+          "skill_id",
+          "name",
+          "version",
+          "description",
+          "input_types",
+          "output_type",
+          "tools"
+        ],
+        "title": "Skill"
+      },
       "SkillPublishInput": {
         "properties": {
           "tool_bindings": {
@@ -6430,6 +9084,178 @@
           "skill_id"
         ],
         "title": "SkillReference"
+      },
+      "Step": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,39}$",
+            "title": "Id",
+            "description": "图内唯一键，input 为保留字"
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Label",
+            "description": "节点名称"
+          },
+          "agent_id": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Agent Id",
+            "description": "同一项目中已发布的智能体编号"
+          },
+          "agent_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Agent Version",
+            "description": "目录中的智能体版本"
+          },
+          "skill_id": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Skill Id",
+            "description": "该智能体已获授权的技能编号"
+          },
+          "skill_version": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Skill Version",
+            "description": "目录中的技能版本"
+          },
+          "instructions": {
+            "type": "string",
+            "maxLength": 1200,
+            "minLength": 1,
+            "title": "Instructions",
+            "description": "节点处理要求，不改变工具权限"
+          },
+          "when": {
+            "type": "string",
+            "enum": [
+              "always",
+              "has_text",
+              "has_table",
+              "has_image",
+              "has_pdf",
+              "has_audio",
+              "has_video"
+            ],
+            "title": "When",
+            "description": "按冻结输入的模态或文件类型选择分支",
+            "default": "always"
+          },
+          "min_citations": {
+            "type": "integer",
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Min Citations",
+            "description": "本步需验证的最少不同引用数",
+            "default": 1
+          },
+          "review": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Review",
+            "description": "附加复核标准；独立审核仍由系统强制执行",
+            "default": "结论可由资料支持"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "agent_id",
+          "agent_version",
+          "skill_id",
+          "skill_version",
+          "instructions"
+        ],
+        "title": "Step"
+      },
+      "StepStatus": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "步骤名称"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "description": "步骤真实状态"
+          },
+          "elapsed_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Elapsed Ms",
+            "description": "耗时毫秒，未开始为 null"
+          },
+          "revision": {
+            "type": "integer",
+            "title": "Revision",
+            "description": "从 0 开始的修订轮次"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "status",
+          "elapsed_ms",
+          "revision"
+        ],
+        "title": "StepStatus"
+      },
+      "Summary": {
+        "properties": {
+          "overview": {
+            "type": "string",
+            "maxLength": 12000,
+            "minLength": 1,
+            "title": "Overview",
+            "description": "总体综述"
+          },
+          "areas": {
+            "items": {
+              "$ref": "#/components/schemas/Area"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Areas",
+            "description": "区域综述与事件综述都必须给出分区数组"
+          },
+          "pending": {
+            "items": {
+              "type": "string",
+              "maxLength": 12000,
+              "minLength": 1
+            },
+            "type": "array",
+            "title": "Pending",
+            "description": "待核实事项，无则空数组"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "overview",
+          "areas",
+          "pending"
+        ],
+        "title": "Summary"
       },
       "TaskCaseInput": {
         "properties": {
@@ -7036,6 +9862,367 @@
         ],
         "title": "ToolReference"
       },
+      "TopicRequest": {
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Project Id",
+            "description": "已授权项目编号"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "maxLength": 140,
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "description": "本项目和账号内唯一的提交键，同内容重试沿用"
+          },
+          "source_ids": {
+            "items": {
+              "type": "string",
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 32,
+            "title": "Source Ids",
+            "description": "预先登记的项目来源键，非路径。追问时只需给新增来源"
+          },
+          "public_egress_authorized": {
+            "type": "boolean",
+            "title": "Public Egress Authorized",
+            "description": "每次必须显式为 true 才能提交模型任务，未授权拒绝外发"
+          },
+          "parent_run_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Run Id",
+            "description": "同项目、同账号、同业务的已完成运行编号。追问或补充时提供"
+          },
+          "workflow_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow Id",
+            "description": "已保存的技能流程编号，省略时由平台规划"
+          },
+          "workflow_version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow Version",
+            "description": "显式引用流程时必须指定的不可变版本"
+          },
+          "service_class": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "batch",
+                  "interactive"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Service Class",
+            "description": "默认问答走 interactive，其他走 batch"
+          },
+          "topic": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Topic",
+            "description": "综述对象或研究主题"
+          },
+          "period": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}/[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period",
+            "description": "资料时段，省略按资料实际范围"
+          },
+          "focus": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "maxLength": 200,
+                  "minLength": 1
+                },
+                "type": "array",
+                "maxItems": 16,
+                "minItems": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Focus",
+            "description": "按关注顺序列出需要覆盖的方面"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "project_id",
+          "idempotency_key",
+          "public_egress_authorized",
+          "topic"
+        ],
+        "title": "TopicRequest"
+      },
+      "TrackRequest": {
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Project Id",
+            "description": "已授权项目编号"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "maxLength": 140,
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "description": "本项目和账号内唯一的提交键，同内容重试沿用"
+          },
+          "source_ids": {
+            "items": {
+              "type": "string",
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 32,
+            "title": "Source Ids",
+            "description": "预先登记的项目来源键，非路径。追问时只需给新增来源"
+          },
+          "public_egress_authorized": {
+            "type": "boolean",
+            "title": "Public Egress Authorized",
+            "description": "每次必须显式为 true 才能提交模型任务，未授权拒绝外发"
+          },
+          "parent_run_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Run Id",
+            "description": "同项目、同账号、同业务的已完成运行编号。追问或补充时提供"
+          },
+          "workflow_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow Id",
+            "description": "已保存的技能流程编号，省略时由平台规划"
+          },
+          "workflow_version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow Version",
+            "description": "显式引用流程时必须指定的不可变版本"
+          },
+          "service_class": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "batch",
+                  "interactive"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Service Class",
+            "description": "默认问答走 interactive，其他走 batch"
+          },
+          "topic": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Topic",
+            "description": "研究方向，首次必填，更新时可继承"
+          },
+          "periods": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}/[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+                },
+                "type": "array",
+                "maxItems": 32,
+                "minItems": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Periods",
+            "description": "一个或多个跟踪期"
+          },
+          "question": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question",
+            "description": "需解释的变化或复测问题"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "project_id",
+          "idempotency_key",
+          "public_egress_authorized"
+        ],
+        "title": "TrackRequest"
+      },
+      "Tracking": {
+        "properties": {
+          "previous": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 12000,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous",
+            "description": "此前情况，缺少前期依据时为 null"
+          },
+          "change": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 12000,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change",
+            "description": "本期变化，无法比较时为 null"
+          },
+          "progress": {
+            "type": "string",
+            "maxLength": 12000,
+            "minLength": 1,
+            "title": "Progress",
+            "description": "当前路线、研究团队、结果与分歧"
+          },
+          "replication": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 12000,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replication",
+            "description": "复测或复现结果，未提供时为 null"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 12000,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision",
+            "description": "对原结论的修订，首次无原结论时为 null"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "previous",
+          "change",
+          "progress",
+          "replication",
+          "revision"
+        ],
+        "title": "Tracking"
+      },
       "ValidationError": {
         "properties": {
           "loc": {
@@ -7075,6 +10262,164 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "Verification": {
+        "properties": {
+          "finding": {
+            "type": "string",
+            "maxLength": 12000,
+            "minLength": 1,
+            "title": "Finding",
+            "description": "核验结论"
+          },
+          "sources": {
+            "items": {
+              "type": "string",
+              "maxLength": 12000,
+              "minLength": 1
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Sources",
+            "description": "所据资料说明，标注同源关系"
+          },
+          "confirmed": {
+            "items": {
+              "type": "string",
+              "maxLength": 12000,
+              "minLength": 1
+            },
+            "type": "array",
+            "title": "Confirmed",
+            "description": "已核实事项"
+          },
+          "conflicts": {
+            "items": {
+              "type": "string",
+              "maxLength": 12000,
+              "minLength": 1
+            },
+            "type": "array",
+            "title": "Conflicts",
+            "description": "相互矛盾或仍有争议的事项"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "finding",
+          "sources",
+          "confirmed",
+          "conflicts"
+        ],
+        "title": "Verification"
+      },
+      "VerifyRequest": {
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Project Id",
+            "description": "已授权项目编号"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "maxLength": 140,
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "description": "本项目和账号内唯一的提交键，同内容重试沿用"
+          },
+          "source_ids": {
+            "items": {
+              "type": "string",
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 32,
+            "title": "Source Ids",
+            "description": "预先登记的项目来源键，非路径。追问时只需给新增来源"
+          },
+          "public_egress_authorized": {
+            "type": "boolean",
+            "title": "Public Egress Authorized",
+            "description": "每次必须显式为 true 才能提交模型任务，未授权拒绝外发"
+          },
+          "parent_run_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Run Id",
+            "description": "同项目、同账号、同业务的已完成运行编号。追问或补充时提供"
+          },
+          "workflow_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow Id",
+            "description": "已保存的技能流程编号，省略时由平台规划"
+          },
+          "workflow_version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow Version",
+            "description": "显式引用流程时必须指定的不可变版本"
+          },
+          "service_class": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "batch",
+                  "interactive"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Service Class",
+            "description": "默认问答走 interactive，其他走 batch"
+          },
+          "question": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Question",
+            "description": "待核对的陈述，允许多项，由智能体根据证据拆分"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "project_id",
+          "idempotency_key",
+          "public_egress_authorized",
+          "question"
+        ],
+        "title": "VerifyRequest"
       },
       "WorkerMetrics": {
         "properties": {
