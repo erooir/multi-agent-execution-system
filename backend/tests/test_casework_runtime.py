@@ -9,8 +9,8 @@ from sqlalchemy import event
 
 from backend.app.casework.engine import audit
 from backend.app.casework.monitor import activity
-from backend.app.casework.team import assigned_workflow, catalog, install, role_id
-from backend.app.platform import runtime, service
+from backend.app.casework.team import catalog, install
+from backend.app.platform import service
 from backend.app.platform.api import case_catalog
 from backend.tests import test_v2_platform as fixtures
 from backend.tests.test_casework_documents import samples as document_samples
@@ -56,7 +56,6 @@ async def test_frozen_specialist_team_delivers_each_profile(db, tmp_path, monkey
     install(p["id"], ADMIN, db)
     assert install(p["id"], ADMIN, db)["created"] == []
     monkeypatch.setattr(service, "ASSET_DIR", tmp_path / "assets")
-    monkeypatch.setattr(runtime, "ASSET_ROOT", tmp_path / "assets")
     refs = []
     if code.startswith("G"):
         ids = {}
@@ -131,10 +130,10 @@ def test_mismatched_team_and_cross_project_are_rejected(db):
     p = project(db)
     a = asset(db, p)
     req = task_body(p, a, task_type="case_analysis", case_id="B01")
-    with pytest.raises(service.DomainError, match="协作组"):
+    with pytest.raises(service.DomainError, match="协作流程"):
         service.create_task(req, ADMIN, db, preflight=True)
     install(p["id"], ADMIN, db)
-    with pytest.raises(service.DomainError, match="协作组"):
+    with pytest.raises(service.DomainError, match="不匹配"):
         service.create_task({**req, "workflow_id": f"{p['id']}-case-B02"}, ADMIN, db)
     outsider = {"id": "other", "role": "operator"}
     with pytest.raises(service.DomainError):
@@ -142,34 +141,17 @@ def test_mismatched_team_and_cross_project_are_rejected(db):
     with pytest.raises(service.DomainError):
         install(p["id"], outsider, db)
     with TestClient(application()) as c:
-        assert len(c.get("/api/v2/casework/catalog", params={"project_id": p["id"]}).json()) == 50
+        assert len(c.get("/api/v2/casework/catalog", params={"project_id": p["id"]}).json()) == 30
 
 
 def test_case_catalog_batches_reads_of_published_pins(db, monkeypatch):
+    from backend.app.casework import editions
     from backend.app.platform import tool_registry
 
     pid = project(db)["id"]
-    codes = sorted(catalog())
     statements = []
 
-    def add_flow(code):
-        wid = assigned_workflow(pid, code)
-        db.put("workflows", {"id": wid, "project_id": pid, "status": "published", "current_version": 2})
-        db.put(
-            "workflow_versions",
-            {
-                "id": wid + ":2",
-                "project_id": pid,
-                "definition_id": wid,
-                "version": 2,
-                "nodes": [
-                    {"id": stage, "agent_id": role_id(pid, stage, code), "agent_version": 1}
-                    for stage in ("prepare", "analyze", "review")
-                ],
-            },
-        )
-
-    def observe(conn, cursor, statement, parameters, context, executemany):
+    def observe(_conn, _cursor, statement, *_):
         if statement.lstrip().upper().startswith("SELECT"):
             statements.append(statement)
 
@@ -177,68 +159,51 @@ def test_case_catalog_batches_reads_of_published_pins(db, monkeypatch):
         statements.clear()
         event.listen(db.engine, "before_cursor_execute", observe)
         try:
-            rows = case_catalog(pid, ADMIN)
+            return case_catalog(pid, ADMIN), len(statements)
         finally:
             event.remove(db.engine, "before_cursor_execute", observe)
-        return rows, len(statements)
 
     monkeypatch.setattr(
         tool_registry, "capability_readiness", lambda _: pytest.fail("unused readiness probe")
     )
-    add_flow(codes[0])
-    small, small_count = load()
-    assert sum(row["installed"] for row in small) == 1
-    for code in codes[1:]:
-        add_flow(code)
+    editions.upgrade("B01", ADMIN, db)
+    small, count = load()
+    assert len(small) == 30 and sum(r["published"] for r in small) == 1
+    editions.upgrade(None, ADMIN, db)
     full, full_count = load()
-    assert len(full) == len(codes) and all(row["installed"] for row in full)
-    assert full_count == small_count
-    for table in ("workflows", "workflow_versions", "agents", "agent_versions"):
+    assert all(r["published"] and r["tools_current"] for r in full)
+    assert full_count == count
+    for table in ("workflows", "workflow_versions"):
         reads = [sql for sql in statements if f"FROM {table} " in " ".join(sql.split()) + " "]
         assert len(reads) == 1 and f"{table}.id IN (" in reads[0] and f"{table}.project_id =" in reads[0]
 
 
 def test_case_catalog_detects_stale_binding_and_upgrades_neighbouring_cases_independently(db, monkeypatch):
-    from backend.app.casework.executors import registry
+    from backend.app.casework import edition_method, editions
 
-    p = project(db)
-    pid = p["id"]
-    current_binding = registry.binding
-
-    def old_binding(stage, code):
-        value = current_binding(stage, code)
-        if stage == "prepare":
-            value["cloud"]["implementation"] = "0" * 64
-        return value
-
+    pid = project(db)["id"]
     with monkeypatch.context() as older_deployment:
-        older_deployment.setattr(registry, "binding", old_binding)
+        older_deployment.setattr(edition_method, "guidance_signature", lambda: "0" * 64)
         for code in ("B05", "B07"):
-            install(pid, ADMIN, db, case_id=code)
-
-    aid = role_id(pid, "prepare", "B05")
-    first = assigned_workflow(pid, "B05")
-    second = assigned_workflow(pid, "B07")
+            editions.upgrade(code, ADMIN, db)
+    first, second = map(editions.workflow_id, ["B05", "B07"])
     frozen = db.get("workflow_versions", first + ":1")
-
     with TestClient(application()) as client:
 
-        def catalog_status():
-            response = client.get("/api/v2/casework/catalog", params={"project_id": pid})
+        def status():
+            response = client.get("/api/v2/casework/catalog")
             assert response.status_code == 200
-            return {row["id"]: row["project_tools_current"] for row in response.json()}
+            return {row["id"]: row["tools_current"] for row in response.json()}
 
-        assert not catalog_status()["B05"]
-        response = client.post("/api/v2/casework/upgrade", params={"project_id": pid, "case_id": "B05"})
-        assert response.status_code == 200
-        assert set(response.json()["updated"]) == {first, aid}
-        current = catalog_status()
-        assert current["B05"] and not current["B07"]
+        assert not status()["B05"]
+        response = client.post("/api/v2/casework/upgrade", params={"case_id": "B05"})
+        assert response.status_code == 200 and response.json()["updated"] == [first]
+        assert status()["B05"] and not status()["B07"]
         assert db.get("workflows", second)["current_version"] == 1
-        response = client.post("/api/v2/casework/upgrade", params={"project_id": pid, "case_id": "B07"})
-        assert response.status_code == 200
-        assert response.json()["updated"] == [second]
-        assert catalog_status()["B07"]
+        assert client.post("/api/v2/casework/upgrade", params={"case_id": "B07"}).json()["updated"] == [
+            second
+        ]
+        assert status()["B07"]
     assert db.get("workflow_versions", first + ":1") == frozen
     assert not db.list("tasks", pid)
 

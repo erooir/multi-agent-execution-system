@@ -290,7 +290,7 @@ export default function TaskAgentCandidates({
                               }
                             />
                             <span>
-                              {c.title || c.goal}
+                              {c.title || c.goal}{" "}
                               <small>
                                 {taskCaseStatus[c.status] ||
                                   c.status ||

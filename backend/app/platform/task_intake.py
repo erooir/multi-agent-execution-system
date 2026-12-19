@@ -122,13 +122,15 @@ def management_inputs(body, user, repository):
 
 def _due(row, current):
     intake = row.get("intake") or {}
-    return (
-        bool(intake)
-        and not row.get("deleted_at")
-        and row.get("status") in {"awaiting_data", "ready"}
-        and (row["mode"] != "cloud" or row.get("public_egress_authorized"))
-        and (not intake.get("next_at") or s.timestamp(intake["next_at"]) <= current)
-    )
+    if not intake or row.get("deleted_at") or row.get("status") not in {"awaiting_data", "ready"}:
+        return False
+    if row["mode"] == "cloud" and not row.get("public_egress_authorized"):
+        return False
+    try:
+        return not intake.get("next_at") or s.timestamp(intake["next_at"]) <= current
+    except s.DomainError:
+        # Only the next poll time is malformed. A normal claim replaces it under lock.
+        return True
 
 
 def _eligible(asset, row):
@@ -146,7 +148,9 @@ async def retrieve_one(repository):
         for r in repository.list("task_cases", status=state)
         if _due(r, current)
     ]
-    for candidate in sorted(candidates, key=lambda r: (r["intake"].get("next_at") or "", r["created_at"])):
+    for candidate in sorted(
+        candidates, key=lambda r: (str(r["intake"].get("next_at") or ""), r["created_at"])
+    ):
         with repository.transaction() as tx:
             row = tx.get("task_cases", candidate["id"], for_update=True)
             if not row or not _due(row, current):
@@ -157,7 +161,7 @@ async def retrieve_one(repository):
                 **row["intake"],
                 "status": "searching",
                 "claim": nonce,
-                "attempts": row["intake"]["attempts"] + 1,
+                "attempts": row["intake"].get("attempts", 0) + 1,
                 "next_at": (current + timedelta(minutes=4)).isoformat(),
             }
             row = tx.put("task_cases", {**row, "intake": state})

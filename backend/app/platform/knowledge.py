@@ -41,7 +41,9 @@ def project_connectors(project_id, user, repository):
         }
         for server in catalog(include_readiness=False)["mcp_servers"]
     ]
-    for row in repository.list("capability_definitions", project_id):
+    from .library import records
+
+    for row in records(repository, "capability_definitions", user):
         if row["kind"] != "mcp_server":
             continue
         result.append(

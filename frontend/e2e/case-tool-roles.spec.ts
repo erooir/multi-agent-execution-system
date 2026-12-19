@@ -1,107 +1,36 @@
-import { group, workspacePage } from "./workspace-navigation";
 import { test, expect } from "@playwright/test";
 import { adminSession } from "./admin-session";
+import { workspacePage } from "./workspace-navigation";
 
-test("用例岗位对照显示共享算法和不同权限，当前专员可执行已授权的本地证据工具", async ({
+test("场景对比展示实际岗位、工具和授权，系统维护的场景不能被普通编辑覆盖", async ({
   page,
 }) => {
-  test.setTimeout(90_000);
-  const login = await adminSession(page.context());
-  expect(login.ok()).toBeTruthy();
-  const post = async (path: string, data: Record<string, unknown>) => {
-    const res = await page.request.post("/api/v2/" + path, { data });
-    expect(res.ok()).toBeTruthy();
-    return res.json();
-  };
-  const p = await post("projects", { name: "用例岗位工具验收-" + Date.now() });
-  await post("data-assets", {
-    project_id: p.id,
-    name: "合成科研定义",
-    modality: "text",
-    media_type: "text/plain",
-    content:
-      "Measured 18 ppm. Particle size distributions (PSDs) were recorded.",
-    source_id: "local-science-example",
-    provenance: "synthetic",
-    classification: "local",
-  });
-  await page.goto("/manage");
-  await group(page, p.id).click();
-  await workspacePage(page, "场景分析");
-  const installed = page.waitForResponse(
-    (r) =>
-      r.url().includes("/api/v2/casework/install?") &&
-      r.request().method() === "POST",
-  );
+  expect((await adminSession(page.context())).ok()).toBeTruthy();
+  await page.goto("/manage?view=casework");
   await page
-    .getByRole("button", { name: "发布本项目用例岗位与流程", exact: true })
+    .locator(".cc-card")
+    .filter({ hasText: "T01 ·" })
+    .getByText("对比", { exact: true })
     .click();
-  expect((await installed).ok()).toBeTruthy();
-  await expect(
-    page.getByRole("button", { name: "发布本项目用例岗位与流程", exact: true }),
-  ).not.toBeVisible({ timeout: 30_000 });
-  await page.getByRole("button", { name: "用例岗位对照", exact: true }).click();
-  await expect(page.locator(".role-conclusion strong")).toHaveText(
-    "共用同一主算法",
-  );
-  await expect(page.locator(".role-column:visible")).toHaveCount(2);
-  await expect(page.locator(".role-column:visible").first()).toContainText(
-    "evidence.compare_passages",
-  );
-  await expect(page.locator(".role-column:visible").first()).toContainText(
-    "当前发布流程已绑定用例岗位授权",
-  );
-  await page
-    .getByRole("button", { name: "地理计算 · G03 / G09", exact: true })
-    .click();
-  await expect(page.locator(".role-conclusion strong")).toHaveText(
-    "主算法不同",
-  );
-  await expect(page.locator(".role-column:visible").first()).toContainText(
-    "series.baseline_anomaly",
-  );
-  await expect(page.locator(".role-column:visible").last()).toContainText(
-    "geo.route_detour",
-  );
-
-  const all = await (await page.request.get("/api/v2/agents")).json();
-  const specialist = all.find(
-    (a: Record<string, any>) =>
-      a.project_id === p.id &&
-      a.role_contract?.case_id === "T01" &&
-      a.role_contract?.stage === "analyze",
-  );
-  expect(specialist).toBeTruthy();
+  const columns = page.locator(".role-column");
+  await expect(columns).toHaveCount(2);
+  await expect(page.getByLabel("第一个场景")).toHaveValue("T01");
+  await page.getByLabel("第二个场景").selectOption("G03");
+  await expect(columns.first()).toContainText("专业分析");
+  await expect(columns.last()).toContainText("交付内容");
+  for (const col of [columns.first(), columns.last()]) {
+    await expect(col.locator(".role-tools")).toContainText("场景分析");
+    await expect(col.locator(".role-tools")).not.toContainText(
+      "document.extract",
+    );
+  }
   await workspacePage(page, "智能体");
-  await page.locator(".hub-agent-filters summary").click();
-  await page.getByLabel("执行方式筛选").selectOption("dual");
-  await page.getByLabel("用例岗位分工").selectOption("analyze");
-  await page.getByLabel("发布状态").selectOption("published");
-  await page.getByLabel("搜索智能体").fill("T01");
+  await page.getByRole("searchbox", { name: "搜索", exact: true }).fill("T01");
   await expect(page.locator(".hub-card")).toHaveCount(1);
-  await page
-    .locator(".hub-card")
-    .filter({ hasText: specialist.name })
-    .click();
-  const dlg = page.getByRole("dialog");
-  await expect(dlg).toContainText("已发布用例岗位合同");
-  await expect(dlg).toContainText(specialist.executor_bindings.local.id);
-  await expect(dlg).toContainText(specialist.executor_bindings.cloud.id);
-  await dlg
-    .locator("summary")
-    .filter({ hasText: "试用此版本的本地工具" })
-    .click();
-  await dlg.getByLabel("试用工具").selectOption("evidence.list_definitions");
-  await dlg.getByRole("checkbox", { name: /合成科研定义/ }).check();
-  await dlg.getByLabel(/^缩略语/).fill("PSD");
-  const args = dlg.getByLabel("调用参数（JSON）");
-  const data = JSON.parse(await args.inputValue());
-  expect(data.source_id).toBeTruthy();
-  expect(data.acronym).toBe("PSD");
-  await args.fill(JSON.stringify({ ...data, acronym: "PSDs" }));
-  await dlg.getByRole("button", { name: "执行本地试用" }).click();
-  await expect(dlg.locator(".tool-result")).toContainText(
-    "Particle size distributions (PSDs)",
-    { timeout: 30000 },
-  );
+  await page.locator(".hub-card").click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("T01");
+  await expect(dialog.getByRole("button", { name: "编辑定义" })).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "停用" })).toHaveCount(0);
+  await expect(dialog.getByText("试用此版本的本地工具")).toBeVisible();
 });

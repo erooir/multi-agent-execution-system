@@ -11,7 +11,7 @@ import sqlite3
 import time
 import uuid
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -21,7 +21,7 @@ from urllib.request import getproxies, proxy_bypass
 
 import httpx
 
-from . import resource_limits
+from . import model_routing, resource_limits
 from .config import (
     BUDGET_LEDGER_PATH,
     DATA_DIR,
@@ -33,7 +33,7 @@ from .config import (
     intranet_provider,
 )
 
-# Twice the verified 2026-10-17 CNY peak prices. Ignore cache/off-peak discounts.
+# Twice the verified 2026-12-19 CNY peak prices. Ignore cache/off-peak discounts.
 # These are conservative budget charges, NOT provider invoice amounts.
 INPUT_RATE = 4.0
 OUTPUT_RATE = 16.0
@@ -252,21 +252,54 @@ def _require_complete_output(metadata: dict) -> None:
 
 
 class BudgetLedger:
+    @classmethod
+    def open_or_create(cls, path: str | Path) -> BudgetLedger:
+        """Provision a fresh install. Do not replace or repair an existing database."""
+        # Two processes may enable WAL on the same empty file at first launch.
+        for attempt in range(6):
+            try:
+                ledger = cls(path)
+                ledger.require_existing = True
+                return ledger
+            except (OSError, sqlite3.Error) as exc:
+                if (
+                    getattr(exc, "sqlite_errorcode", 0) & 255 in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+                    and attempt < 5
+                ):
+                    time.sleep(0.05 * (attempt + 1))
+                    continue
+                raise RuntimeError("ledger_invalid: 无法读写费用记录，请检查目录权限和账本文件") from None
+
     def __init__(self, path: str | Path, *, require_existing: bool = False):
         self.path = Path(path)
         self.require_existing = require_existing
         if require_existing and not self.path.is_file():
             raise RuntimeError("ledger_missing: 历史预算账本不存在；请恢复账本，不能新建或重置项目额度")
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self.connect() as db:
-            if (
-                require_existing
-                and not db.execute(
-                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='charges'"
-                ).fetchone()
-            ):
-                raise RuntimeError("ledger_invalid: 缺少历史费用表，不能初始化新的项目预算")
+        with closing(self.connect()) as db, db:
+            tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if (require_existing or tables) and "charges" not in tables:
+                raise RuntimeError("ledger_invalid: 文件含有其他数据，无法作为费用记录使用")
+            if "charges" in tables:
+                columns = {r[1] for r in db.execute("PRAGMA table_info(charges)")}
+                if (
+                    not {
+                        "id",
+                        "created_at",
+                        "purpose",
+                        "run_id",
+                        "state",
+                        "reserved",
+                        "cost",
+                        "input_tokens",
+                        "output_tokens",
+                        "model",
+                    }
+                    <= columns
+                ):
+                    raise RuntimeError("ledger_invalid: 历史费用表不完整，请从备份恢复")
             db.execute("PRAGMA journal_mode=WAL")
+            db.execute("BEGIN IMMEDIATE")
             db.execute(
                 "CREATE TABLE IF NOT EXISTS charges(id TEXT PRIMARY KEY,created_at TEXT,purpose TEXT,run_id TEXT,state TEXT,reserved REAL,cost REAL DEFAULT 0,input_tokens INTEGER DEFAULT 0,output_tokens INTEGER DEFAULT 0,model TEXT)"
             )
@@ -298,7 +331,7 @@ class BudgetLedger:
 
     def begin_internal(self, model, purpose, run_id, bounds):
         request_id = uuid.uuid4().hex
-        with self.connect() as db:
+        with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             db.execute(
                 "INSERT INTO intranet_requests(id,created_at,purpose,run_id,state,model) VALUES(?,?,?,?,?,?)",
@@ -315,7 +348,7 @@ class BudgetLedger:
             type(usage.get(k)) is not int or usage[k] < 0 for k in ("prompt_tokens", "completion_tokens")
         ):
             raise ModelCallError("model_usage_missing", "内网模型未返回有效 Token 用量；本轮不计为已确认")
-        with self.connect() as db:
+        with closing(self.connect()) as db, db:
             row = db.execute(
                 "UPDATE intranet_requests SET state='settled',input_tokens=?,output_tokens=? WHERE id=? AND model=? AND state='reserved'",
                 (usage["prompt_tokens"], usage["completion_tokens"], request_id, model),
@@ -353,7 +386,7 @@ class BudgetLedger:
             not run_id or not math.isfinite(float(task_limit)) or not 0 < task_limit <= HARD_CAP
         ):
             raise BudgetExceeded("任务预算配置无效")
-        with self.connect() as db:
+        with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             if db.execute("SELECT value FROM counters WHERE name='accounting_violation'").fetchone():
                 raise BudgetExceeded("计量异常，已停止所有模型调用")
@@ -404,7 +437,7 @@ class BudgetLedger:
     def settle(self, request_id: str, usage: dict, model=MODEL_ID) -> float:
         if str(model).lower() not in PRICED_MODEL_IDS | {"deepseek-v4.1-flash"}:
             self.uncertain(request_id)
-            with self.connect() as db:
+            with closing(self.connect()) as db, db:
                 db.execute(
                     "INSERT INTO counters(name,value) VALUES('accounting_violation',1) "
                     "ON CONFLICT(name) DO UPDATE SET value=value+1"
@@ -421,7 +454,7 @@ class BudgetLedger:
             raise InvalidModelUsage("模型用量无效；保留全部费用预留")
         prompt, completion = values
         cost = (prompt * INPUT_RATE + completion * OUTPUT_RATE) / 1_000_000
-        with self.connect() as db:
+        with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT * FROM charges WHERE id=?", (request_id,)).fetchone()
             if not row:
@@ -440,7 +473,7 @@ class BudgetLedger:
         return cost
 
     def uncertain(self, request_id: str):
-        with self.connect() as db:
+        with closing(self.connect()) as db, db:
             db.execute("UPDATE charges SET state='uncertain' WHERE id=? AND state='reserved'", (request_id,))
 
     def usage(self, run_id: str | None = None, purpose: str | None = None, *, request_ids=None) -> dict:
@@ -456,7 +489,7 @@ class BudgetLedger:
             conditions.append("id IN (" + ",".join("?" for _ in request_ids) + ")")
             parameters.extend(request_ids)
         where = " WHERE " + " AND ".join(conditions) if conditions else ""
-        with self.connect() as db:
+        with closing(self.connect()) as db, db:
             row = db.execute(
                 "SELECT COUNT(*) request_count,"
                 "COALESCE(SUM(CASE WHEN state='settled' THEN cost ELSE 0 END),0) cost_cny,"
@@ -479,7 +512,7 @@ class BudgetLedger:
     def budget(self, limit=HARD_CAP):
         if not math.isfinite(float(limit)) or not 0 < limit <= HARD_CAP:
             raise BudgetExceeded("项目预算配置无效")
-        with self.connect() as db:
+        with closing(self.connect()) as db, db:
             row = db.execute(
                 "SELECT COALESCE(SUM(CASE WHEN state='settled' THEN cost ELSE 0 END),0) spent,COALESCE(SUM(CASE WHEN state!='settled' THEN reserved ELSE 0 END),0) reserved,COUNT(*) count,COALESCE(SUM(input_tokens),0) input_tokens,COALESCE(SUM(output_tokens),0) output_tokens,COALESCE(SUM(CASE WHEN state='uncertain' THEN 1 ELSE 0 END),0) uncertain FROM charges"
             ).fetchone()
@@ -499,13 +532,13 @@ class BudgetLedger:
             "accounting_violation": bool(counters.get("accounting_violation")),
             "pricing_note": "保守预算占用，按高峰单价2倍计账，非DeepSeek账单实扣；异常请求保留预留。",
             "pricing_source": "https://api-docs.deepseek.com/zh-cn/quick_start/pricing/",
-            "pricing_verified_at": "2026-10-17",
+            "pricing_verified_at": "2026-12-19",
             "input_rate_cny_per_million": INPUT_RATE,
             "output_rate_cny_per_million": OUTPUT_RATE,
         }
 
     def recent(self):
-        with self.connect() as db:
+        with closing(self.connect()) as db, db:
             return [
                 dict(row) for row in db.execute("SELECT * FROM charges ORDER BY created_at DESC LIMIT 100")
             ]
@@ -522,7 +555,7 @@ class InternalUsageLedger(BudgetLedger):
         self.path = Path(path)
         self.require_existing = False
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self.connect() as db:
+        with closing(self.connect()) as db, db:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute(
                 "CREATE TABLE IF NOT EXISTS intranet_requests("
@@ -542,7 +575,7 @@ class InternalUsageLedger(BudgetLedger):
             )
 
     def uncertain(self, request_id):
-        with self.connect() as db:
+        with closing(self.connect()) as db, db:
             db.execute(
                 "UPDATE intranet_requests SET state='uncertain' WHERE id=? AND state='reserved'",
                 (request_id,),
@@ -632,11 +665,13 @@ class MeteredTransport(httpx.AsyncBaseTransport):
             self.policy_failure = exc
             raise
         except httpx.TimeoutException:
+            model_routing.mark_unavailable(self.upstream)
             self.policy_failure = ModelCallError(
                 "model_timeout", "模型请求超时；请检查网络，未确认费用仍保留预留"
             )
             raise
         except httpx.TransportError:
+            model_routing.mark_unavailable(self.upstream)
             self.policy_failure = ModelCallError(
                 "model_connection_failed", "无法连接模型服务；请检查网络和代理配置"
             )
@@ -816,6 +851,8 @@ class MeteredTransport(httpx.AsyncBaseTransport):
             else:
                 self.ledger.uncertain(request_id)
                 self.policy_failure = _provider_failure(response.status_code, response.headers, content)
+                if response.status_code in {401, 403, 404, 429} or response.status_code >= 500:
+                    model_routing.mark_unavailable(self.upstream)
             # aread() returns decoded bytes. Do not advertise compression twice.
             headers = httpx.Headers(response.headers)
             headers.pop("content-encoding", None)
@@ -825,7 +862,7 @@ class MeteredTransport(httpx.AsyncBaseTransport):
             self.ledger.uncertain(request_id)
             raise
         finally:
-            with self.ledger.connect() as db:
+            with closing(self.ledger.connect()) as db, db:
                 if self.upstream:
                     db.execute(
                         "UPDATE intranet_requests SET state='uncertain' WHERE id=? AND state='reserved'",
@@ -844,6 +881,7 @@ class ModelGateway:
     def __init__(self, ledger=None):
         self._ledger = ledger
 
+    @model_routing.routed
     async def connectivity(self):
         checked_at = datetime.now(UTC).isoformat()
         result = {
@@ -853,38 +891,52 @@ class ModelGateway:
             "key_verified": False,
             "verification": "not_verified",
         }
-        result["last_successful_call_at"] = self.config_status().get("last_successful_call_at")
+        status = self.config_status()
+        result.update(
+            {key: status[key] for key in ("last_successful_call_at", "provider", "model", "route_reason")}
+        )
         if os.environ.get("HANGZHI_OFFLINE", "false").lower() == "true":
             return {**result, "reason_code": "offline_policy"}
         upstream = intranet_provider()
+        if not result["key_configured"]:
+            return {**result, "reason_code": "model_not_configured"}
         try:
             async with httpx.AsyncClient(
-                proxy=None if upstream else model_proxy(), timeout=8, follow_redirects=False, trust_env=False
+                proxy=None if upstream else model_proxy(), timeout=5, follow_redirects=False, trust_env=False
             ) as client:
-                response = await client.head(
-                    upstream.base_url + "/models" if upstream else "https://api.deepseek.com/models"
+                response = await client.get(
+                    upstream.base_url + "/models" if upstream else "https://api.deepseek.com/models",
+                    headers={"Authorization": f"Bearer {get_api_key()}"},
                 )
-            result["reachable"] = response.status_code < 500
-        except httpx.HTTPError:
+            result["reachable"] = response.is_success
+            if response.is_success:
+                result.update(key_verified=True, verification="model_catalogue")
+            else:
+                result["reason_code"] = _provider_failure(response.status_code, response.headers, b"").code
+                model_routing.mark_unavailable(upstream)
+        except (httpx.HTTPError, ValueError):
+            model_routing.mark_unavailable(upstream)
             result.update(reachable=False, reason_code="model_connection_failed")
         return result
 
     @property
     def ledger_path(self) -> Path:
         """Inspect the selected ledger without initializing or migrating its schema."""
-        return (
-            self._ledger.path
-            if self._ledger
-            else (_internal_usage_path() if intranet_provider() else Path(BUDGET_LEDGER_PATH))
-        )
+        if self._ledger is not None:
+            return self._ledger.path
+        route = model_routing.select()
+        return _internal_usage_path() if route.upstream and not route.dual else Path(BUDGET_LEDGER_PATH)
 
     @property
     def ledger(self) -> BudgetLedger:
         if self._ledger is None:
+            # Automatic routing uses a single ledger with separate paid and internal tables.
+            # The slot directory, per-run cap and usage totals survive a route change.
+            route = model_routing.select()
             self._ledger = (
                 InternalUsageLedger(_internal_usage_path())
-                if intranet_provider()
-                else BudgetLedger(BUDGET_LEDGER_PATH, require_existing=True)
+                if route.upstream and not route.dual
+                else BudgetLedger.open_or_create(BUDGET_LEDGER_PATH)
             )
         return self._ledger
 
@@ -892,32 +944,47 @@ class ModelGateway:
         return self.ledger.usage(run_id=run_id, purpose=purpose)
 
     def budget(self):
-        if isinstance(self.ledger, InternalUsageLedger):
-            return self.ledger.budget()
-        return self.ledger.budget(get_settings()["budget_limit_cny"])
+        with model_routing.using() as route:
+            if isinstance(self.ledger, InternalUsageLedger):
+                return self.ledger.budget()
+            summary = self.ledger.budget(get_settings()["budget_limit_cny"])
+            return {**summary, "provider": route.provider}
+
+    def check_accounting(self):
+        try:
+            self.budget()
+        except (RuntimeError, OSError, sqlite3.Error, ValueError):
+            print("Accounting unavailable. Check the ledger and directory permissions.")
+            raise SystemExit(1) from None
+        print("Model accounting ready.")
 
     def config_status(self):
+        with model_routing.using() as route:
+            return self._status(route)
+
+    def _status(self, route):
         import importlib.metadata
 
-        upstream = intranet_provider()
-        provider = "intranet" if upstream else "deepseek"
+        upstream = route.upstream
+        provider = route.provider
         try:
-            with self.ledger.connect() as db:
+            with closing(self.ledger.connect()) as db, db:
                 last_success = db.execute(
                     "SELECT MAX(created_at) FROM model_request_usage WHERE provider=? AND state='settled' "
                     "AND (? IS NULL OR model=?)",
                     (provider, upstream.model if upstream else None, upstream.model if upstream else None),
                 ).fetchone()[0]
-        except RuntimeError:
+        except (RuntimeError, OSError, sqlite3.Error):
             last_success = None
         return {
-            "model": upstream.model if upstream else MODEL_ID,
+            "model": upstream.model if upstream else None if route.blocked else MODEL_ID,
             "provider": provider,
+            "routing": route.mode,
+            "route_reason": route.reason,
             "key_configured": bool(get_api_key()),
             "last_successful_call_at": last_success,
             "agno_version": importlib.metadata.version("agno"),
-            "mode": get_settings()["default_mode"],
-            "budget_limit_cny": 300,
+            "mode": "local" if os.getenv("HANGZHI_OFFLINE", "").lower() == "true" else "live",
             "deployment": "localhost",
         }
 
@@ -963,6 +1030,7 @@ class ModelGateway:
             }
         return OpenAIChat(**params) if upstream else DeepSeek(**params, use_thinking=False)
 
+    @model_routing.routed
     async def complete(
         self,
         prompt,
@@ -982,7 +1050,7 @@ class ModelGateway:
         if not api_key:
             raise ModelCallError(
                 "model_not_configured",
-                "未配置内网模型独立凭据 HANGZHI_UPSTREAM_API_KEY"
+                "请为内网模型配置独立凭据 HANGZHI_UPSTREAM_API_KEY"
                 if upstream
                 else "未配置模型密钥 DEEPSEEK_API_KEY_ZX",
             )
@@ -1105,6 +1173,7 @@ class ModelGateway:
             )
         return wrapped
 
+    @model_routing.routed
     async def run_agent(
         self,
         agent_spec: dict,
@@ -1131,7 +1200,7 @@ class ModelGateway:
         if not api_key:
             raise ModelCallError(
                 "model_not_configured",
-                "未配置内网模型独立凭据 HANGZHI_UPSTREAM_API_KEY"
+                "请为内网模型配置独立凭据 HANGZHI_UPSTREAM_API_KEY"
                 if upstream
                 else "未配置模型密钥 DEEPSEEK_API_KEY_ZX",
             )

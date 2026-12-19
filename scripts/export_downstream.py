@@ -60,7 +60,7 @@ GRAPH = {
     "links": [{"from": "input", "to": "n1", "data_type": "sources"}],
     "delivery_node": "n1",
 }
-SAVED = {**GRAPH, "id": "17", "version": 1, "saved": True, "skills": None}
+SAVED = {**GRAPH, "project_id": "system", "id": "17", "version": 1, "saved": True, "skills": None}
 UPDATED = {
     **GRAPH,
     "nodes": [NODE, {**NODE, "id": "n2", "label": "汇总", "instructions": "根据前一步引用汇总。"}],
@@ -91,8 +91,8 @@ QUERIES = {
     "pool": "固定 shared，默认 shared。仅管理员。",
     "run_id": "业务提交返回的运行编号。仅提交者或有权限的管理员可读。",
     "detail": "默认 false。传 true 取真实步骤和成功结果的引用。",
-    "project_id": "本人获授权的项目编号。",
-    "agent_name": "智能体名称，精确匹配。省略查询项目中全部可编排智能体。",
+    "project_id": "兼容已有调用的工作空间编号，传入会校验访问权。省略时查询系统目录。",
+    "agent_name": "智能体名称，精确匹配。省略查询全部可编排智能体。",
     "skill_name": "技能名称或技能 ID，精确匹配。省略查询全部。",
     "workflow_id": "POST /v1/workflows 返回的流程编号。",
     "version": "整数，最小为 1。省略取最新已发布版本。",
@@ -153,7 +153,7 @@ def common_routes():
         None,
         list[w.Skill],
         [SKILL],
-        "返回对象数组，未命中返回 []。只列可用于此编排的已发布、授权且依赖有效的项目技能。",
+        "返回对象数组，未命中返回 []。只列可用于此编排的已发布、授权且依赖有效的系统技能。",
     )
     yield (
         "post",
@@ -164,7 +164,7 @@ def common_routes():
         w.Graph,
         GRAPH,
         (
-            "管理员或项目操作员生成可编辑草稿。默认按技能名和关键词本地匹配。"
+            "管理员或操作员生成可编辑草稿。默认按技能名和关键词本地匹配。"
             "显式传 public_egress_authorized=true 时复用任务模型规划，可能计费，失败返回错误。"
             "两种方式都只返回图，不建任务、不执行、不发布。"
         ),
@@ -178,7 +178,7 @@ def common_routes():
         w.Saved,
         SAVED,
         (
-            "管理员或项目操作员校验后保存首版。input 代表同一批冻结来源。连线传递前驱结果。"
+            "管理员或操作员校验后保存后流程可跨工作空间共用，返回的 project_id 为 system。业务任务仍传实际工作空间编号。input 代表同一批冻结来源。连线传递前驱结果。"
             "执行时保留指定版本智能体的指令，追加本节点要求，按绑定的技能和授权工具运行。"
         ),
     )
@@ -190,7 +190,7 @@ def common_routes():
         None,
         w.Saved,
         {**SAVED, "skills": ["表格分析", "证据分析"]},
-        "项目成员按版本读取。修改前保留 version，提交时剔除只读的 id、saved、skills。",
+        "有权限的用户按版本读取。修改前保留 version，提交时剔除只读的 id、saved、skills。",
     )
     yield (
         "put",
@@ -199,8 +199,8 @@ def common_routes():
         w.Revision,
         {**UPDATED, "version": 1},
         w.Saved,
-        {**UPDATED, "id": "17", "version": 2, "saved": True, "skills": None},
-        "管理员或项目操作员提交完整图与当前版本。版本冲突先重读后合并。旧版仍可指定使用。节点和连线错误见 detail.message。",
+        {**UPDATED, "project_id": "system", "id": "17", "version": 2, "saved": True, "skills": None},
+        "管理员或操作员提交完整图与当前版本。版本冲突先重读后合并。旧版仍可指定使用。节点和连线错误见 detail.message。",
     )
 
 

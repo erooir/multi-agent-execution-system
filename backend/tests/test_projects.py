@@ -46,9 +46,8 @@ def assert_concurrent_bootstrap(repository, monkeypatch):
     assert {p["id"] for p in current} == ids
     assert len(repository.list("projects", owner_id=actor["id"])) == 1
     assert len(repository.list("audits", current[0]["id"], action="project.created")) == 1
-    agent_count = len(repository.list("agents", current[0]["id"]))
-    assert agent_count > 0
-    assert len(repository.list("agent_versions", current[0]["id"])) == agent_count
+    for kind in service.library.LIBRARY_KINDS:
+        assert repository.list(kind, current[0]["id"]) == []
     assert repository.list("tasks", current[0]["id"]) == []
 
 

@@ -8,7 +8,7 @@ from backend.app.platform.contracts import QuestionInput
 from backend.tests import test_v2_platform as fixtures
 from backend.tests.test_task_cases import REQUESTER, create, setup
 from backend.tests.test_v2_platform import asset
-from scripts.publish_case_edition import archive_replaced_assets
+from scripts.publish_case_edition import publish
 
 db = fixtures.db
 
@@ -16,19 +16,36 @@ db = fixtures.db
 def test_republication_keeps_archived_originals_and_user_uploads(db, monkeypatch):
     p = setup(db, monkeypatch)
     uploaded = asset(db, p, name="公告.csv", source_id="published:G03:公告.csv")
-    versions = []
-    for checksum in ("first", "later"):
-        key = service.digest([p["id"], "G03", uploaded["name"], uploaded["source_version"], checksum])[:32]
-        versions.append(db.put("data_assets", {**uploaded, "id": key, "checksum": checksum}))
-    for current, prior in (versions, versions[::-1]):
-        with db.transaction() as tx:
-            archive_replaced_assets(tx, p["id"], {"G03": {"input_refs": [current["id"]]}})
-        assert db.get("data_assets", current["id"])["case_library_role"] == "primary"
-        retired = db.get("data_assets", prior["id"])
-        assert (retired["case_library_role"], retired["status"]) == ("supplementary", "active")
-        assert db.get("data_assets", uploaded["id"]).get("case_library_role") == uploaded.get(
-            "case_library_role"
+    assets = []
+    for value in ("first", "later"):
+        payload = {"case_id": "G03", "records": [value]}
+        checksum = service.digest(payload)
+        key = service.digest(["system", "G03", uploaded["name"], uploaded["source_version"], checksum])[:32]
+        assets.append(
+            {
+                **uploaded,
+                "id": key,
+                "project_id": "system",
+                "system_scenario": "G03",
+                "checksum": checksum,
+                "content": payload,
+                "original_file": None,
+            }
         )
+    for current in assets:
+        case = {
+            **editions.catalog()["G03"],
+            "input_refs": [current["id"]],
+            "checksums": {current["id"]: current["checksum"]},
+        }
+        assert publish(fixtures.ADMIN, [(case, [current])], db) == ["G03"]
+        assert publish(fixtures.ADMIN, [(case, [current])], db) == []
+        assert editions.entry(db, p, "G03")["input_refs"] == [current["id"]]
+        assert db.get("data_assets", uploaded["id"]) == uploaded
+    assert all(db.get("data_assets", item["id"])["status"] == "active" for item in assets)
+    assert db.get("workflow_versions", editions.workflow_id("G03") + ":1")["scenario_template"][
+        "input_refs"
+    ] == [assets[0]["id"]]
 
 
 def published(db, monkeypatch):
@@ -46,10 +63,10 @@ def published(db, monkeypatch):
         "checksums": {source["id"]: source["checksum"]},
     }
     project = db.put(
-        "projects", {**db.get("projects", project["id"]), "scenario_edition": {"cases": {"G03": case}}}
+        "projects", {**db.get("projects", project["id"]), "case_sources": {"G03": editions.sources(case)}}
     )
     with db.transaction() as tx:
-        editions.provision(tx, project["id"], case)
+        editions.provision(tx, editions.template(case))
     return project, source, case
 
 
@@ -74,7 +91,7 @@ def test_workbench_uses_only_published_originals_and_no_legacy_team(db, monkeypa
     (task,) = db.list("tasks", p["id"])
     assert task["snapshot"]["case_profile"]["edition"] == editions.EDITION
     assert task["request"]["mode"] == "cloud" and task["request"]["input_refs"] == [source["id"]]
-    assert task["snapshot"]["workflow"]["definition_id"] == editions.workflow_id(p["id"], "G03")
+    assert task["snapshot"]["workflow"]["definition_id"] == editions.workflow_id("G03")
     assert not any(k["id"].endswith("case-G03") for k in db.list("workflows", p["id"]))
 
 
@@ -88,7 +105,7 @@ def test_declared_sources_and_model_setting_are_honored(db, monkeypatch):
         db, p, goal="根据OHCHR报告复算每月平民死亡受伤人数并核对总数", idempotency_key="generic"
     )
     assert not db.get("task_cases", ordinary["id"]).get("matched_case_id")
-    assert edition_intake.match(p, "请使用 AG03X 用于这份报告") is None
+    assert edition_intake.match(p, "请使用 AG03X 用于这份报告", editions.profiles(db)) is None
     with pytest.raises(service.DomainError, match="不在"):
         create(db, p, goal="请运行 G16。", idempotency_key="retired")
 
@@ -171,5 +188,5 @@ def test_edition_open_question_preserves_semantic_planning(db, monkeypatch):
         media_type="text/plain",
         content="社区月报记载本月开放了三个图书阅读点。",
     )
-    plan = questions._edition_plan(db, p, "仅依据社区月报解释其中的图书阅读点有哪些？")
+    plan = questions._edition_plan(db, p, "仅依据社区月报解释其中的图书阅读点有哪些？", editions.profiles(db))
     assert plan["status"] == "semantic" and plan["input_refs"] == [article["id"]]

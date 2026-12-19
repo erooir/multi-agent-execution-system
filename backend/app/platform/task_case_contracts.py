@@ -7,6 +7,10 @@ from pydantic import Field, model_validator
 from .contracts import Contract
 
 
+class TaskRenameInput(Contract):
+    title: str = Field(min_length=1, max_length=100)
+
+
 class TaskCaseInput(Contract):
     project_id: str = Field(min_length=1, max_length=100)
     title: str = Field(default="", max_length=100)
@@ -20,6 +24,11 @@ class TaskCaseInput(Contract):
             raise ValueError("invalid_source_id")
         return self
 
+    scenario_id: str | None = Field(
+        default=None,
+        pattern="^(custom|[BGT][0-9]{2})$",
+        description="场景编号。custom 仅使用任务目标和自选资料，省略时识别明确提到的编号或标题。",
+    )
     data_requirement: Literal["auto", "none", "required"] = "auto"
     mode: Literal["cloud", "local"] = "cloud"
     max_cost_cny: float = Field(default=2, ge=0, le=10, allow_inf_nan=False)

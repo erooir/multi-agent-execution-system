@@ -9,7 +9,7 @@ COPY backend/__init__.py /app/backend/__init__.py
 COPY backend/app /app/backend/app
 COPY skills /app/skills
 COPY scripts/dm_database.py scripts/dm_business_migration.py /app/scripts/
-COPY scripts/register_reference_batches.py scripts/verify_case_batch.py /app/scripts/
+COPY scripts/register_reference_batches.py scripts/publish_case_edition.py scripts/verify_casework_matrix.py /app/scripts/
 COPY frontend/dist /app/frontend/dist
 RUN mkdir -p /app/.local && chown -R 1000:1000 /app/.local
 USER 1000:1000

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  agentGrants,
   catalogMatches,
   eligibleAgents,
   toolGroup,
@@ -21,7 +22,7 @@ test("目录按部署条目的实际标识分类，检索覆盖中文分组、�
   assert.equal(catalogMatches(tool, "MCP", "统计与空间分析"), false);
 });
 
-test("当前发布、同项目、智能体许可和匹配的冻结摘要缺一不可", () => {
+test("系统工具按智能体许可与发布版本匹配，不再依赖当前工作空间", () => {
   const item = { id: "geo.overlay_area", version: 1, checksum: "current" };
   const base = {
     id: "authorized",
@@ -37,7 +38,6 @@ test("当前发布、同项目、智能体许可和匹配的冻结摘要缺一�
     ...[
       { status: "draft" },
       { status: "disabled" },
-      { project_id: "other" },
       { current_version: 0 },
       { role_contract: { grants: [] } },
       { tool_refs: [] },
@@ -47,9 +47,9 @@ test("当前发布、同项目、智能体许可和匹配的冻结摘要缺一�
       { runtime_bindings: undefined },
     ].map((override) => ({ ...base, id: "excluded", ...override })),
   ];
-  assert.deepEqual(eligibleAgents(candidates, "p", item, "tools"), [base]);
+  assert.deepEqual(eligibleAgents(candidates, item, "tools"), [base]);
   assert.deepEqual(
-    eligibleAgents(candidates, "p", { ...item, checksum: undefined }, "tools"),
+    eligibleAgents(candidates, { ...item, checksum: undefined }, "tools"),
     [],
   );
 });
@@ -68,6 +68,45 @@ test("文档技能包按版本匹配持有智能体，其依赖不自动成为�
     skill_refs: [{ skill_id: skill.id, version: skill.version }],
     runtime_bindings: { skills: [skill] },
   };
-  assert.deepEqual(eligibleAgents([agent], "p", skill, "skills"), [agent]);
-  assert.deepEqual(eligibleAgents([agent], "p", skill, "tools"), []);
+  assert.deepEqual(eligibleAgents([agent], skill, "skills"), [agent]);
+  assert.deepEqual(eligibleAgents([agent], skill, "tools"), []);
+});
+
+test("技能使用发布时绑定的工具。别名、版本升级和失效授权能分别处理", () => {
+  const tool = {
+    id: "custom",
+    name: "safe_read",
+    version: 2,
+    label: "读取目录",
+  };
+  const skill = {
+    id: "example",
+    version: 3,
+    required_tools: ["read", "custom"],
+    tool_bindings: { read: "custom" },
+    name: "文档检索",
+  };
+  const form = {
+    skill_refs: [{ skill_id: skill.id, version: "3" }],
+    tool_refs: [],
+  };
+  const catalog = { tools: [tool], skills: [skill] };
+  assert.deepEqual(agentGrants(form, catalog), {
+    stale: [],
+    missing: ["读取目录"],
+    required: [tool],
+  });
+  const old = agentGrants(
+    { ...form, tool_refs: [{ tool_id: "custom", version: 1 }] },
+    catalog,
+  );
+  assert.deepEqual(old.stale[0].replacement, { tool_id: "custom", version: 2 });
+  assert.deepEqual(
+    agentGrants({ ...form, tool_refs: [old.stale[0].replacement] }, catalog),
+    { stale: [], missing: [], required: [] },
+  );
+  assert.equal(
+    agentGrants(form, { tools: [tool], skills: [] }).stale[0].replacement,
+    undefined,
+  );
 });

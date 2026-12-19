@@ -1,19 +1,19 @@
-"""Resolve only current project editions, preserving request and source authorization."""
+"""Resolve a system scenario, preserving request and source authorization."""
 
 import re
 import unicodedata
 
+from ..casework import editions
 from . import service as s
 
 
-def match(project, text):
+def match(project, text, cases):
     normalized = unicodedata.normalize("NFKC", text).casefold()
-    cases = project["scenario_edition"]["cases"]
     codes = set(re.findall(r"(?<![a-z0-9])([bgt][0-9]{2})(?![a-z0-9-])", normalized))
-    unknown = {code.upper() for code in codes if code.upper() not in cases}
-    if unknown:
-        s.fail("case_archived", "所指用例不在当前项目目录中：" + "、".join(sorted(unknown)), 422)
-    matches = {code.upper() for code in codes}
+    unknown = {code.upper() for code in codes if code.upper() not in editions.catalog()}
+    if unknown and re.search(r"运行|用例|场景|执行", normalized):
+        s.fail("case_archived", "以下编号不在系统场景目录中：" + "、".join(sorted(unknown)), 422)
+    matches = {code.upper() for code in codes if code.upper() in cases}
     matches.update(
         key
         for key, case in cases.items()
@@ -21,21 +21,24 @@ def match(project, text):
     )
     if len(matches) > 1:
         s.fail("ambiguous_case", "同时指向多个用例，请选择一个当前目录中的编号或标题。", 422)
-    return cases[next(iter(matches))] if matches else None
+    return editions.with_sources(cases[next(iter(matches))], project) if matches else None
 
 
 def sources(tx, project_id, case, *, declared=(), owner_case=None):
     refs = list(case.get("input_refs") or [])
     if not refs:
-        s.fail("insufficient_data", "该用例尚未登记可执行的配套原件。", 422)
+        s.fail(
+            "insufficient_data",
+            "系统还没有这个场景的配套资料。可在场景分析中选用任务目标并提供自己的资料。",
+            422,
+        )
     source_ids = set()
     for ref in refs:
         asset = tx.get("data_assets", ref)
-        if (
-            not asset
-            or asset.get("project_id") != project_id
-            or asset.get("task_case_id") not in {None, owner_case}
-        ):
+        if not s.library.source_allowed(asset, project_id, case["id"]) or asset.get("task_case_id") not in {
+            None,
+            owner_case,
+        }:
             s.fail("case_source_scope", "当前任务的资料权限不覆盖该用例的全部原件。", 403)
         s.usable_task_input(asset)
         if asset.get("classification") != "public" or asset.get("checksum") != case["checksums"].get(ref):
@@ -59,13 +62,13 @@ def requirement(case, refs):
             "matched_asset_ids": list(refs),
             "provided_asset_ids": list(refs),
             "profiles": [],
-            "validation": "使用项目发布的资料清单，执行时复核原件指纹和逐项证据。",
+            "validation": "执行时核对配套原件和每项证据。",
         }
     ]
 
 
 def current(tx, project, row):
-    case = ((project.get("scenario_edition") or {}).get("cases") or {}).get(row["edition_case_id"])
+    case = editions.entry(tx, project, row["edition_case_id"])
     if not case or set(
         sources(tx, row["project_id"], case, declared=row["source_ids"], owner_case=row["id"])
     ) != set(row["input_refs"]):

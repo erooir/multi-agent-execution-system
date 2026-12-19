@@ -11,6 +11,7 @@ from pathlib import Path
 
 from sqlalchemy import create_engine, inspect, text
 
+from backend.app.config import DATA_DIR
 from backend.app.identity_records import DMIdentityStore
 from backend.app.platform.dameng import database_url, identity_guard, identity_metadata
 from backend.app.platform.db_schema import (
@@ -93,9 +94,7 @@ def main():
     parser.add_argument("action", choices=["init", "check", "import-identity", "import-business"])
     parser.add_argument("--identity-source", type=Path)
     parser.add_argument("--business-source", type=Path)
-    parser.add_argument(
-        "--assets-dir", type=Path, default=Path(__file__).resolve().parents[1] / ".local/platform-assets"
-    )
+    parser.add_argument("--assets-dir", type=Path, default=DATA_DIR / "platform-assets")
     parser.add_argument("--services-stopped", action="store_true")
     args = parser.parse_args()
     uri = os.environ.get("HANGZHI_DATABASE_URL")

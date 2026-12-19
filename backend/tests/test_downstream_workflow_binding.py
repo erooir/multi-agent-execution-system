@@ -14,9 +14,14 @@ site = downstream.site
 
 
 def _role(db, project_id):
-    source = db.get("agents", project_id[:12] + "-text_analysis")
+    source = next(a for a in db.list("agents", "system") if a["id"].endswith("-text_analysis"))
     spec = {k: source[k] for k in AgentInput.model_fields if k in source}
-    spec.update(name="馆藏资料核验员", instructions="逐条检查阅览区名称。", parameters={"max_chars": 1234})
+    spec.update(
+        project_id=project_id,
+        name="馆藏资料核验员",
+        instructions="逐条检查阅览区名称。",
+        parameters={"max_chars": 1234},
+    )
     agent_id = service.save_agent(spec, ADMIN, repository=db)["id"]
     service.agent_action(agent_id, "publish", ADMIN, db)
     return agent_id, spec
@@ -144,7 +149,9 @@ def test_workflow_editors_keep_separate_publication_rules(site, db):
     assert service.publish_workflow(lid, ADMIN, db)["current_version"] == 1
     first = db.get("workflow_versions", f"{lid}:1")
     second = service.save_workflow({**legacy, "name": "管理端改版"}, ADMIN, lid, db)
-    assert second["status"] == "draft" and second["current_version"] == 1
+    assert second["status"] == "published" and second["current_version"] == 1
+    assert second["name"] == first["name"] and second["pending_definition"]["name"] == "管理端改版"
+    assert not db.get("workflow_versions", f"{lid}:2")
     assert client.put(f"/v1/workflows/{lid}", json=edit).status_code == 404
     assert service.publish_workflow(lid, ADMIN, db)["current_version"] == 2
     assert db.get("workflow_versions", f"{lid}:1") == first

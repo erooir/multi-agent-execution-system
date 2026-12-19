@@ -66,12 +66,11 @@ export default function ToolCatalog({
   connectorId,
 }: Props) {
   const [response, setResponse] = useState<{
-    project: string;
     catalog?: Catalog;
     error?: string;
   }>();
-  const [usage,setUsage] = useState<Item[] | null>(null);
-  const [usageError,setUsageError] = useState("");
+  const [usage, setUsage] = useState<Item[] | null>(null);
+  const [usageError, setUsageError] = useState("");
   const [revision, setRevision] = useState(0);
   const [kind, setKind] = useState<CatalogKind>("tools");
   const [query, setQuery] = useState("");
@@ -87,38 +86,45 @@ export default function ToolCatalog({
   useEffect(() => {
     const controller = new AbortController();
     setResponse(undefined);
-    api<Catalog>(
-      "/v2/capabilities?project_id=" + encodeURIComponent(projectId),
-      { signal: controller.signal },
-    )
+    api<Catalog>("/v2/capabilities", { signal: controller.signal })
       .then((catalog) => {
-        if (!controller.signal.aborted)
-          setResponse({ project: projectId, catalog });
+        if (!controller.signal.aborted) setResponse({ catalog });
       })
       .catch((error: Error) => {
-        if (!controller.signal.aborted)
-          setResponse({ project: projectId, error: error.message });
+        if (!controller.signal.aborted) setResponse({ error: error.message });
       });
     return () => controller.abort();
+  }, [revision]);
+  useEffect(() => {
+    const c = new AbortController();
+    setUsage(null);
+    setUsageError("");
+    if (!projectId) {
+      setUsage([]);
+      return;
+    }
+    api<Item>(
+      "/v2/capabilities/usage?project_id=" + encodeURIComponent(projectId),
+      { signal: c.signal },
+    )
+      .then((r) => {
+        if (!c.signal.aborted) setUsage(r.items);
+      })
+      .catch((e) => {
+        if (!c.signal.aborted) setUsageError(e.message);
+      });
+    return () => c.abort();
   }, [projectId, revision]);
-  useEffect(()=>{
-    const c = new AbortController(); setUsage(null); setUsageError("");
-    api<Item>("/v2/capabilities/usage?project_id="+encodeURIComponent(projectId),{signal:c.signal})
-      .then(r=>{if(!c.signal.aborted)setUsage(r.items);}).catch(e=>{if(!c.signal.aborted)setUsageError(e.message);});
-    return ()=>c.abort();
-  },[projectId,revision]);
-  const current = response?.project === projectId ? response : undefined;
-  const catalog = current?.catalog;
+  const catalog = response?.catalog;
   const tools = (catalog?.tools || []).filter((tool) =>
-    connectorId ? mcpConnectorId(tool) === connectorId && tool.id === initialId : !mcpConnectorId(tool),
+    connectorId
+      ? mcpConnectorId(tool) === connectorId && tool.id === initialId
+      : !mcpConnectorId(tool),
   );
   const skills = catalog?.skills || [];
   const items = kind === "tools" ? tools : skills;
   const grants = new Map(
-    items.map((item) => [
-      item.id,
-      eligibleAgents(agents, projectId, item, kind),
-    ]),
+    items.map((item) => [item.id, eligibleAgents(agents, item, kind)]),
   );
   const visible = items.filter(
     (item) =>
@@ -131,7 +137,12 @@ export default function ToolCatalog({
       ),
   );
   const selected = visible.find((item) => item.id === selectedId) || visible[0];
-  const actual = usage?.find(r => r.id===selected?.id && String(r.version)===String(selected?.version) && (r.kind==="skill") === (kind==="skills"));
+  const actual = usage?.find(
+    (r) =>
+      r.id === selected?.id &&
+      String(r.version) === String(selected?.version) &&
+      (r.kind === "skill") === (kind === "skills"),
+  );
   const holders = selected ? grants.get(selected.id) || [] : [];
   const readiness = selected
     ? catalog?.readiness?.[kind]?.[selected.id]
@@ -147,15 +158,20 @@ export default function ToolCatalog({
     setKind(next);
   }
   return (
-    <div className="tool-catalog" data-connector-tool={connectorId || undefined}>
-      {!connectorId && <SectionTitle
-        eyebrow="项目能力"
-        title="工具箱"
-        description="工具执行具体操作，文档技能包提供步骤和参考知识。选择一个版本可查看项目授权和实际使用次数。"
-      />}
-      {current?.error ? (
+    <div
+      className="tool-catalog"
+      data-connector-tool={connectorId || undefined}
+    >
+      {!connectorId && (
+        <SectionTitle
+          eyebrow="项目能力"
+          title="工具箱"
+          description="工具执行具体操作，文档技能包提供步骤和参考知识。可查看哪些智能体能使用它，以及当前工作空间的实际使用次数。"
+        />
+      )}
+      {response?.error ? (
         <div role="alert" className="error-line">
-          工具目录未能读取。{current.error}{" "}
+          工具目录未能读取。{response.error}{" "}
           <button onClick={() => setRevision((n) => n + 1)}>重新加载</button>
         </div>
       ) : !catalog ? (
@@ -164,14 +180,16 @@ export default function ToolCatalog({
         </p>
       ) : (
         <>
-          {!connectorId && <Tabs
-            value={kind}
-            onChange={(id) => chooseKind(id as CatalogKind)}
-            items={[
-              { id: "tools", label: "工具 · " + tools.length },
-              { id: "skills", label: "文档技能包 · " + skills.length },
-            ]}
-          />}
+          {!connectorId && (
+            <Tabs
+              value={kind}
+              onChange={(id) => chooseKind(id as CatalogKind)}
+              items={[
+                { id: "tools", label: "工具 · " + tools.length },
+                { id: "skills", label: "文档技能包 · " + skills.length },
+              ]}
+            />
+          )}
           {!connectorId && catalog.readiness && (
             <p className="catalog-readiness-summary">
               当前部署已就绪{" "}
@@ -184,91 +202,101 @@ export default function ToolCatalog({
               / {items.length} 项。实际执行还需满足任务授权、输入条件与预算。
             </p>
           )}
-          {!connectorId && <div className="toolbar catalog-controls">
-            <label className="search">
-              <Search size={17} aria-hidden="true" />
-              <input
-                aria-label="搜索工具或技能（Skill）"
-                placeholder="搜索名称、分类或标识"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-              />
-            </label>
-            {kind === "tools" && (
-              <select
-                aria-label="工具分类"
-                value={group}
-                onChange={(e) => setGroup(e.target.value)}
-              >
-                <option value="">全部分类</option>
-                {Object.entries(toolGroups).filter(([id]) => id !== "mcp").map(([id, label]) => {
-                  const count = tools.filter(
-                    (tool) => toolGroup(tool) === id,
-                  ).length;
-                  return (
-                    count > 0 && (
-                      <option key={id} value={id}>
-                        {label} · {count}
-                      </option>
-                    )
-                  );
-                })}
-              </select>
-            )}
-            <label className="catalog-authorized">
-              <input
-                type="checkbox"
-                checked={onlyGranted}
-                onChange={(e) => setOnlyGranted(e.target.checked)}
-              />
-              仅看本项目已授权
-            </label>
-            <span role="status" className="muted">
-              {visible.length} 项匹配
-            </span>
-          </div>}
+          {!connectorId && (
+            <div className="toolbar catalog-controls">
+              <label className="search">
+                <Search size={17} aria-hidden="true" />
+                <input
+                  aria-label="搜索工具或技能（Skill）"
+                  placeholder="搜索名称、分类或标识"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                />
+              </label>
+              {kind === "tools" && (
+                <select
+                  aria-label="工具分类"
+                  value={group}
+                  onChange={(e) => setGroup(e.target.value)}
+                >
+                  <option value="">全部分类</option>
+                  {Object.entries(toolGroups)
+                    .filter(([id]) => id !== "mcp")
+                    .map(([id, label]) => {
+                      const count = tools.filter(
+                        (tool) => toolGroup(tool) === id,
+                      ).length;
+                      return (
+                        count > 0 && (
+                          <option key={id} value={id}>
+                            {label} · {count}
+                          </option>
+                        )
+                      );
+                    })}
+                </select>
+              )}
+              <label className="catalog-authorized">
+                <input
+                  type="checkbox"
+                  checked={onlyGranted}
+                  onChange={(e) => setOnlyGranted(e.target.checked)}
+                />
+                仅看有智能体在用的工具
+              </label>
+              <span role="status" className="muted">
+                {visible.length} 项匹配
+              </span>
+            </div>
+          )}
           {!selected ? (
             <Empty
               title={connectorId ? "此连接器的工具当前不可用" : "没有匹配项"}
-              description={connectorId ? undefined : "可调整关键词或项目授权筛选。"}
-              action={connectorId ? undefined : <button onClick={resetFilters}>清除筛选</button>}
+              description={connectorId ? undefined : "可调整关键词或清除筛选。"}
+              action={
+                connectorId ? undefined : (
+                  <button onClick={resetFilters}>清除筛选</button>
+                )
+              }
             />
           ) : (
             <div className="catalog-layout">
-              {!connectorId && <div className="catalog-index" aria-label="目录条目">
-                {visible.map((item) => (
-                  <button
-                    key={item.id}
-                    className="catalog-entry"
-                    aria-pressed={item.id === selected.id}
-                    onClick={() => setSelectedId(item.id)}
-                  >
-                    <span>
-                      <small>
-                        {kind === "tools"
-                          ? toolGroups[toolGroup(item)]
-                          : "文档技能包"}
-                      </small>
-                      <strong>{item.label || item.name}</strong>
-                      <code>{item.id}</code>
-                      {catalog.readiness?.[kind]?.[item.id] && (
-                        <small
-                          className={
-                            catalog.readiness[kind][item.id].available
-                              ? "catalog-ready"
-                              : "catalog-unavailable"
-                          }
-                        >
-                          {catalog.readiness[kind][item.id].available
-                            ? "依赖已就绪"
-                            : "当前不可用"}
+              {!connectorId && (
+                <div className="catalog-index" aria-label="目录条目">
+                  {visible.map((item) => (
+                    <button
+                      key={item.id}
+                      className="catalog-entry"
+                      aria-pressed={item.id === selected.id}
+                      onClick={() => setSelectedId(item.id)}
+                    >
+                      <span>
+                        <small>
+                          {kind === "tools"
+                            ? toolGroups[toolGroup(item)]
+                            : "文档技能包"}
                         </small>
-                      )}
-                    </span>
-                    <ChevronRight size={16} aria-hidden="true" />
-                  </button>
-                ))}
-              </div>}
+                        <strong>{item.label || item.name}</strong>
+                        <code>{item.id}</code>
+                        {catalog.readiness?.[kind]?.[item.id] && (
+                          <small
+                            className={
+                              catalog.readiness[kind][item.id].available
+                                ? "catalog-ready"
+                                : "catalog-unavailable"
+                            }
+                          >
+                            {catalog.readiness[kind][item.id].available
+                              ? "依赖已就绪"
+                              : "当前不可用"}
+                          </small>
+                        )}
+                      </span>
+                      <ChevronRight size={16} aria-hidden="true" />
+                    </button>
+                  ))}
+                </div>
+              )}
               <section
                 className="panel catalog-detail"
                 aria-label="所选目录条目"
@@ -289,8 +317,23 @@ export default function ToolCatalog({
                   <code>{selected.id}</code>
                   <span>v{selected.version}</span>
                 </p>
-                <p className="muted" aria-live="polite">{usageError ? "调用统计暂不可用" : !usage ? "正在读取调用统计…" :
-                  "近7天该版本" + (kind==="skills" ? "读取" : "调用") + " " + (actual?.started ?? 0) + " 次，完成 " + (actual?.completed ?? 0) + " 次，失败 " + (actual?.failed ?? 0) + " 次，结果不确定 " + (actual?.uncertain ?? 0) + " 次"}</p>
+                <p className="muted" aria-live="polite">
+                  {usageError
+                    ? "调用统计暂不可用"
+                    : !usage
+                      ? "正在读取调用统计…"
+                      : "近7天该版本" +
+                        (kind === "skills" ? "读取" : "调用") +
+                        " " +
+                        (actual?.started ?? 0) +
+                        " 次，完成 " +
+                        (actual?.completed ?? 0) +
+                        " 次，失败 " +
+                        (actual?.failed ?? 0) +
+                        " 次，结果不确定 " +
+                        (actual?.uncertain ?? 0) +
+                        " 次"}
+                </p>
                 {readiness && (
                   <div
                     className={
@@ -355,7 +398,7 @@ export default function ToolCatalog({
                       <p className="muted">无需输入参数。</p>
                     )}
                     <JsonView
-                      label="查看输入与输出契约"
+                      label="查看输入和输出格式"
                       value={{
                         input: selected.input_schema,
                         output: selected.output_schema,
@@ -401,11 +444,11 @@ export default function ToolCatalog({
                 )}
                 <section
                   className="catalog-holders"
-                  aria-label="本项目授权智能体"
+                  aria-label="已授权的智能体"
                 >
                   <h3>
                     <ShieldCheck size={17} />
-                    本项目授权智能体 <span>{holders.length}</span>
+                    已授权的智能体 <span>{holders.length}</span>
                   </h3>
                   <p className="muted">
                     按当前启用的发布版本核对授权。每次任务实际调用的工具可在任务详情查看。
@@ -430,6 +473,7 @@ export default function ToolCatalog({
                               <ArrowUpRight size={13} />
                             </button>
                             {canEdit &&
+                              !!projectId &&
                               kind === "tools" &&
                               selected.local_preview && (
                                 <button
@@ -446,7 +490,7 @@ export default function ToolCatalog({
                     </ul>
                   ) : (
                     <p className="catalog-note">
-                      本项目暂无启用的智能体获授这个版本。
+                      还没有已启用的智能体使用这个版本。
                     </p>
                   )}
                 </section>

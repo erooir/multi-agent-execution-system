@@ -1,13 +1,17 @@
-"""Built-in, domain and project-owned capabilities with immutable runtime bindings."""
+"""Built-in, domain and system capabilities with immutable runtime bindings."""
 
 from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
+from copy import deepcopy
+from functools import lru_cache
 from pathlib import Path
 
 from agno.skills import LocalSkills
+from agno.skills.errors import SkillValidationError
 
 from .contracts import (
     Contract,
@@ -44,9 +48,31 @@ def safe_name(value: str) -> str:
     return (normalized or "capability")[:48]
 
 
+def _revision(paths):
+    return tuple((p, stat.st_mtime_ns, stat.st_size) for p in sorted(paths) if (stat := p.stat()))
+
+
 def _tool_specs(requested=None):
-    base = [row for row in DEFINITIONS if requested is None or row[0] in requested]
-    runtime_source = Path(__file__).with_name("tool_runtime.py").read_text(encoding="utf-8") if base else None
+    from .domain_tool import operation_catalog
+
+    operations = operation_catalog()
+    paths = {
+        Path(__file__).with_name(name) for name in ("domain_tool.py", "domain_session.py", "tool_runtime.py")
+    }
+    for op in operations.values():
+        paths.add(Path(op.execute.__code__.co_filename))
+        paths.update(ROOT / name for name in op.dependencies)
+    tools = _built_in_tools(_revision(paths), tuple(operations), Path.read_text)
+    return [deepcopy(tool) for tool in tools if requested is None or tool["id"] in requested]
+
+
+@lru_cache(maxsize=2)
+def _built_in_tools(revision, operation_ids, read_text):
+    # Changes to deployed code invalidate the cache. Never cache external grants or availability.
+    base = DEFINITIONS
+    runtime_source = (
+        read_text(Path(__file__).with_name("tool_runtime.py"), encoding="utf-8") if base else None
+    )
     tools = [
         {
             "id": tool_id,
@@ -70,11 +96,9 @@ def _tool_specs(requested=None):
         }
         for tool_id, name, label, kind, model in base
     ]
-    if requested is not None and not requested - BASE_TOOL_IDS:
-        return tools
     from .domain_tool import operation_catalog
 
-    operations = [op for op in operation_catalog().values() if requested is None or op.id in requested]
+    operations = list(operation_catalog().values())
     if any(op.id in BASE_TOOL_IDS or op.name in {r[1] for r in DEFINITIONS} for op in operations):
         raise ValueError("duplicate_domain_tool")
     # Read shared dependencies once within this catalog snapshot; the next snapshot
@@ -87,19 +111,36 @@ def _tool_specs(requested=None):
 def _skill_specs(requested=None):
     if requested is not None and not requested:
         return []
+    revisions = _revision(p for p in SKILL_ROOT.rglob("*") if p.is_file() and not p.is_symlink())
+    return [
+        deepcopy(skill)
+        for skill in _built_in_skills(revisions)
+        if requested is None or skill["id"] in requested
+    ]
+
+
+@lru_cache(maxsize=2)
+def _built_in_skills(revisions):
     skills = []
-    for skill in sorted(LocalSkills(str(SKILL_ROOT)).load(), key=lambda item: item.name):
-        if requested is not None and skill.name not in requested:
+    logger = logging.getLogger(__name__)
+    for markdown in sorted(SKILL_ROOT.glob("*/SKILL.md")):
+        directory = markdown.parent
+        if directory.name.startswith(".") or directory.is_symlink() or markdown.is_symlink():
             continue
-        path = Path(skill.source_path).resolve()
-        if not path.is_relative_to(SKILL_ROOT.resolve()) or skill.scripts:
-            raise ValueError("skill_package_not_allowed")
-        files = {"SKILL.md": (path / "SKILL.md").read_text(encoding="utf-8")}
-        for name in skill.references:
-            target = (path / "references" / name).resolve()
-            if not target.is_relative_to(path / "references"):
-                raise ValueError("skill_reference_not_allowed")
-            files[f"references/{name}"] = target.read_text(encoding="utf-8")
+        try:
+            (skill,) = LocalSkills(str(directory)).load()
+            path = Path(skill.source_path).resolve()
+            if path.parent != SKILL_ROOT.resolve() or skill.scripts:
+                raise ValueError("skill_package_not_allowed")
+            files = {"SKILL.md": markdown.read_text(encoding="utf-8")}
+            for name in skill.references:
+                target = (path / "references" / name).resolve()
+                if not target.is_relative_to(path / "references"):
+                    raise ValueError("skill_reference_not_allowed")
+                files[f"references/{name}"] = target.read_text(encoding="utf-8")
+        except (SkillValidationError, ValueError, TypeError, OSError) as exc:
+            logger.warning("Skipped unreadable built-in skill %s (%s)", directory.name, type(exc).__name__)
+            continue
         skills.append(
             {
                 "id": skill.name,
@@ -241,7 +282,7 @@ def _external_items(definition, version):
     raise ValueError("capability_kind_unsupported")
 
 
-def catalog(project_id=None, repository=None, *, include_readiness=True):
+def catalog(repository=None, *, include_readiness=True):
     result = {
         "tools": _tool_specs(),
         "skills": _skill_specs(),
@@ -250,19 +291,28 @@ def catalog(project_id=None, repository=None, *, include_readiness=True):
     }
     if include_readiness:
         result["readiness"] = capability_readiness(result)
-    if project_id is None:
+    if repository is None:
         return result
-    repository = repository or _repository()
-    for definition in repository.list("capability_definitions", project_id):
+    from .library import records
+
+    for definition in records(repository, "capability_definitions"):
         result["definitions"].append(
-            {key: value for key, value in definition.items() if key not in {"spec", "secret"}}
+            {key: value for key, value in definition.items() if key not in {"spec", "draft_spec", "secret"}}
         )
         if definition.get("status") != "published" or not definition.get("current_version"):
             continue
         version = repository.get("capability_versions", f"{definition['id']}:{definition['current_version']}")
-        if not version:
-            raise ValueError("capability_version_unavailable")
-        for key, items in _external_items(definition, version).items():
+        try:
+            if not version or version.get("checksum") != digest(version["spec"]):
+                raise ValueError("capability_version_unavailable")
+            items_by_kind = _external_items(definition, version)
+        except (ValueError, KeyError, TypeError):
+            # Keep unaffected skills usable. A task explicitly requesting this one
+            # still fails at binding time instead of running a different version.
+            result["definitions"][-1]["unavailable_reason"] = "版本内容不完整，请重新发布"
+            logging.getLogger(__name__).warning("Skipping damaged capability %s", definition["id"])
+            continue
+        for key, items in items_by_kind.items():
             result.setdefault(key, []).extend(items)
     return result
 
@@ -329,20 +379,8 @@ def capability_readiness(catalogue):
     return {"tools": tool_states, "skills": skill_states}
 
 
-def _repository():
-    from .db import repo
-
-    return repo
-
-
 def freeze_bindings(agent, repository=None, *, catalogue=None):
-    available = (
-        catalogue
-        if catalogue is not None
-        else catalog(
-            agent.get("project_id") if repository is not None else None, repository, include_readiness=False
-        )
-    )
+    available = catalogue if catalogue is not None else catalog(repository, include_readiness=False)
     tools, skills = [], []
     for key, id_key, target in (("tool_refs", "tool_id", tools), ("skill_refs", "skill_id", skills)):
         pool = available["tools" if key == "tool_refs" else "skills"]
@@ -357,7 +395,7 @@ def freeze_bindings(agent, repository=None, *, catalogue=None):
             )
             if not found or any(item["id"] == found["id"] for item in target):
                 raise ValueError("capability_version_unavailable")
-            target.append(found)
+            target.append(deepcopy(found))
     allowed = {item["name"] for item in tools} | {item["id"] for item in tools}
     for skill in skills:
         mapped = [skill.get("tool_bindings", {}).get(name, name) for name in skill["required_tools"]]

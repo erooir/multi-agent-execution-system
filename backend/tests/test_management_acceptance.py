@@ -56,13 +56,13 @@ def test_visual_evidence_within_display_pixels(bbox, passed):
 
 def test_expert_interview_confirms_separately_and_executes_with_grant(db):
     p = project(db)
-    before = len(db.list("agents", p["id"]))
+    before = len(db.list("agents", "system"))
     preview = draft(
         ExpertInterview(
             project_id=p["id"], business="science", reason="复核资料图中文字", deliverable="transcription"
         )
     )
-    assert len(db.list("agents", p["id"])) == before
+    assert len(db.list("agents", "system")) == before
     assert preview.tool_ids == ["image_ocr"]
     answers = ConfirmInterview(
         project_id=p["id"],
@@ -112,18 +112,20 @@ async def test_text_creation_saves_once_with_shared_asset_contract(db, monkeypat
     assert saved["management_profile"]["creation_method"] == "interview"
 
 
-def test_workspace_removal_refuses_live_tasks_then_removes_owned_versions(db):
+def test_workspace_removal_refuses_live_tasks_and_keeps_system_versions(db):
+    versions = db.list("workflow_versions", "system")
+    assert versions
     p = project(db)
     other = project(db)
     task = db.put("tasks", {"project_id": p["id"], "status": "running", "idempotency_key": "active"})
     assert p["id"] in service.active_project_runs([p["id"], other["id"]], db)
     with pytest.raises(service.DomainError, match="正在运行"):
         service.delete_project(p["id"], ADMIN, db)
-    assert db.get("projects", p["id"]) and db.list("workflow_versions", p["id"])
+    assert db.get("projects", p["id"]) and not db.list("workflow_versions", p["id"])
     db.put("tasks", {**task, "status": "cancelled"})
     service.delete_project(p["id"], ADMIN, db)
     assert not db.get("projects", p["id"]) and not db.list("workflow_versions", p["id"])
-    assert db.get("projects", other["id"]) and db.list("workflow_versions", other["id"])
+    assert db.get("projects", other["id"]) and db.list("workflow_versions", "system") == versions
 
 
 def test_connector_inventory_only_shows_project_services(db):
@@ -131,7 +133,7 @@ def test_connector_inventory_only_shows_project_services(db):
     other = project(db)
     mcp = db.put(
         "capability_definitions",
-        {"project_id": p["id"], "name": "Service", "kind": "mcp_server", "status": "draft"},
+        {"project_id": "system", "name": "Service", "kind": "mcp_server", "status": "draft"},
     )
     http = db.put(
         "connectors", {"project_id": p["id"], "name": "Data", "kind": "http_knowledge", "status": "ready"}
@@ -150,7 +152,7 @@ def test_connector_inventory_only_shows_project_services(db):
 
 def test_usage_counts_actual_calls_and_distinct_tasks(db):
     p = project(db)
-    agent = db.list("agents", p["id"])[0]
+    agent = db.list("agents", "system")[0]
     task = db.put(
         "tasks",
         {

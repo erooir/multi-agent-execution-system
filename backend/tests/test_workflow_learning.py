@@ -106,3 +106,46 @@ def test_experience_requires_actual_changed_plan_and_passing_recheck_and_exclude
     task["repair_history"][0]["outcome"]["passed"] = True
     task["repair_history"][0]["plan_diff"]["after"] = task["repair_history"][0]["plan_diff"]["before"]
     assert learning.verified_repairs(task) == []
+
+
+async def test_published_team_can_be_used_from_another_workspace_without_copying_examples(db, monkeypatch):
+    import json
+
+    project, cases = await prepare(db, monkeypatch, ["data.list_sources"])
+    cid = agent_candidates.create(cases[0]["id"], REQUESTER, db)["id"]
+    agent_candidates.evaluate(cid, [c["id"] for c in cases[1:]], 4, ADMIN, db)
+    for _ in range(4):
+        run = await runtime.process_claim(db, db.claim("alternate"), "alternate")
+        assert run["status"] == "succeeded"
+    wid = agent_candidates.promote(cid, ADMIN, db)["promoted_workflow_id"]
+    monkeypatch.setattr(views, "repo", db)
+    other = fixtures.project(db, OTHER)
+    other = db.put("projects", {**other, "members": [OTHER["id"], REQUESTER["id"]]})
+    with pytest.raises(service.DomainError):
+        service.project_access(project["id"], OTHER, repository=db)
+    visible = views.index(other["id"], OTHER)
+    assert [f["workflow_id"] for f in visible["publications"]] == [wid]
+    assert not visible["plans"]
+    neutral = views.publication_detail(cid, OTHER)
+    for c in cases:
+        assert c["goal"] not in json.dumps(neutral, ensure_ascii=False)
+    for n in range(2):
+        if n:
+            service.delete_project(project["id"], ADMIN, db)
+            assert not db.get("agent_candidates", cid)
+            assert views.publication_detail(cid, OTHER) == neutral
+            receipt = json.dumps(db.get("audits", "qualified-" + cid), ensure_ascii=False)
+            assert not any(c["goal"] in receipt or c["id"] in receipt for c in cases)
+        case = create(
+            db,
+            other,
+            goal=cases[0]["goal"],
+            data_requirement="none",
+            public_egress_authorized=True,
+            idempotency_key=f"shared-{n}",
+        )
+        task_cases.start(case["id"], REQUESTER, db)
+        task = await drain(db, "reuse-across-projects")
+        assert task["status"] == "succeeded", task.get("reason_code")
+        assert task["snapshot"]["workflow"]["id"] == wid
+        assert task["project_id"] == other["id"]

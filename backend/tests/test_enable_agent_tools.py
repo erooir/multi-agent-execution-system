@@ -11,11 +11,9 @@ db = fixtures.db
 
 
 def published(db, cap, *, stale=False, **changes):
-    pid = db.put("projects", {"name": "Synthetic CLI test", "members": [ADMIN["id"]], "status": "active"})[
-        "id"
-    ]
+    pid = service.library.LIBRARY_ID
     definition = next(c for c in service.CAPABILITIES if c["id"] == cap)
-    key = f"{pid[:12]}-{cap}"
+    key = f"cli-{len(db.list('agents'))}-{cap}"
     body = AgentInput(
         project_id=pid,
         name=definition["name"],

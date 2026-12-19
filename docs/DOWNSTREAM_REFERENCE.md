@@ -1147,18 +1147,18 @@ tracking 给出跟踪对象，recommendations 给出下一步建议。
 }
 ```
 
-## 按项目、智能体及技能查目录
+## 按智能体与技能查询系统目录
 
 `GET /v1/skills`
 
-返回对象数组，未命中返回 []。只列可用于此编排的已发布、授权且依赖有效的项目技能。
+返回对象数组，未命中返回 []。只列可用于此编排的已发布、授权且依赖有效的系统技能。
 
 ### 请求参数
 
 | 参数 | 位置 | 类型 | 必传 | 含义 |
 |---|---|---|---|---|
-| `project_id` | query | string | 是 | 本人获授权的项目编号。 |
-| `agent_name` | query | string / null | 否 | 智能体名称，精确匹配。省略查询项目中全部可编排智能体。 |
+| `project_id` | query | string | 否 | 兼容已有调用的工作空间编号，传入会校验访问权。省略时查询系统目录。 |
+| `agent_name` | query | string / null | 否 | 智能体名称，精确匹配。省略查询全部可编排智能体。 |
 | `skill_name` | query | string / null | 否 | 技能名称或技能 ID，精确匹配。省略查询全部。 |
 
 
@@ -1213,13 +1213,13 @@ tracking 给出跟踪对象，recommendations 给出下一步建议。
 
 `POST /v1/workflows/draft`
 
-管理员或项目操作员生成可编辑草稿。默认按技能名和关键词本地匹配。显式传 public_egress_authorized=true 时复用任务模型规划，可能计费，失败返回错误。两种方式都只返回图，不建任务、不执行、不发布。
+管理员或操作员生成可编辑草稿。默认按技能名和关键词本地匹配。显式传 public_egress_authorized=true 时复用任务模型规划，可能计费，失败返回错误。两种方式都只返回图，不建任务、不执行、不发布。
 
 ### 请求参数
 
 | 字段 | 类型或可选值 | 必传或必返 | 含义与限制 |
 |---|---|---|---|
-| `project_id` | string | 是 | 所属项目。最少字符 1。最多字符 100 |
+| `project_id` | string | 否 | 调用方工作空间，可省略。最少字符 1。最多字符 100。默认 `"system"` |
 | `description` | string | 是 | 自然语言任务描述，支持技能名、先后和并行提示。最少字符 2。最多字符 1200 |
 | `agent_id` | string / null | 否 | 限定智能体，不填优先已发布文本分析智能体。最少字符 1。最多字符 100。默认 `null` |
 | `public_egress_authorized` | boolean | 否 | true 授权将公开描述和可用技能信息交给模型规划一次，省略或 false 按本地规则生成。默认 `false` |
@@ -1247,12 +1247,12 @@ tracking 给出跟踪对象，recommendations 给出下一步建议。
 
 | 字段 | 类型或可选值 | 必传或必返 | 含义与限制 |
 |---|---|---|---|
-| `project_id` | string | 是 | 工作流所属项目。最少字符 1。最多字符 100 |
+| `project_id` | string | 否 | 调用方工作空间。保存后的流程全系统复用。最少字符 1。最多字符 100。默认 `"system"` |
 | `name` | string | 是 | 流程名称。最少字符 1。最多字符 100 |
 | `nodes` | array(object) | 是 | 技能节点。最少项 1。最多项 16 |
 | `nodes[].id` | string | 是 | 图内唯一键，input 为保留字 |
 | `nodes[].label` | string | 是 | 节点名称。最少字符 1。最多字符 100 |
-| `nodes[].agent_id` | string | 是 | 同一项目中已发布的智能体编号。最少字符 1。最多字符 100 |
+| `nodes[].agent_id` | string | 是 | 系统中已发布的智能体编号。最少字符 1。最多字符 100 |
 | `nodes[].agent_version` | integer | 是 | 目录中的智能体版本。最小值 1 |
 | `nodes[].skill_id` | string | 是 | 该智能体已获授权的技能编号。最少字符 1。最多字符 200 |
 | `nodes[].skill_version` | string | 是 | 目录中的技能版本。最少字符 1。最多字符 100 |
@@ -1301,18 +1301,18 @@ tracking 给出跟踪对象，recommendations 给出下一步建议。
 
 `POST /v1/workflows`
 
-管理员或项目操作员校验后保存首版。input 代表同一批冻结来源。连线传递前驱结果。执行时保留指定版本智能体的指令，追加本节点要求，按绑定的技能和授权工具运行。
+管理员或操作员校验后保存后流程可跨工作空间共用，返回的 project_id 为 system。业务任务仍传实际工作空间编号。input 代表同一批冻结来源。连线传递前驱结果。执行时保留指定版本智能体的指令，追加本节点要求，按绑定的技能和授权工具运行。
 
 ### 请求参数
 
 | 字段 | 类型或可选值 | 必传或必返 | 含义与限制 |
 |---|---|---|---|
-| `project_id` | string | 是 | 工作流所属项目。最少字符 1。最多字符 100 |
+| `project_id` | string | 否 | 调用方工作空间。保存后的流程全系统复用。最少字符 1。最多字符 100。默认 `"system"` |
 | `name` | string | 是 | 流程名称。最少字符 1。最多字符 100 |
 | `nodes` | array(object) | 是 | 技能节点。最少项 1。最多项 16 |
 | `nodes[].id` | string | 是 | 图内唯一键，input 为保留字 |
 | `nodes[].label` | string | 是 | 节点名称。最少字符 1。最多字符 100 |
-| `nodes[].agent_id` | string | 是 | 同一项目中已发布的智能体编号。最少字符 1。最多字符 100 |
+| `nodes[].agent_id` | string | 是 | 系统中已发布的智能体编号。最少字符 1。最多字符 100 |
 | `nodes[].agent_version` | integer | 是 | 目录中的智能体版本。最小值 1 |
 | `nodes[].skill_id` | string | 是 | 该智能体已获授权的技能编号。最少字符 1。最多字符 200 |
 | `nodes[].skill_version` | string | 是 | 目录中的技能版本。最少字符 1。最多字符 100 |
@@ -1361,12 +1361,12 @@ tracking 给出跟踪对象，recommendations 给出下一步建议。
 
 | 字段 | 类型或可选值 | 必传或必返 | 含义与限制 |
 |---|---|---|---|
-| `project_id` | string | 是 | 工作流所属项目。最少字符 1。最多字符 100 |
+| `project_id` | string | 否 | 调用方工作空间。保存后的流程全系统复用。最少字符 1。最多字符 100。默认 `"system"` |
 | `name` | string | 是 | 流程名称。最少字符 1。最多字符 100 |
 | `nodes` | array(object) | 是 | 技能节点。最少项 1。最多项 16 |
 | `nodes[].id` | string | 是 | 图内唯一键，input 为保留字 |
 | `nodes[].label` | string | 是 | 节点名称。最少字符 1。最多字符 100 |
-| `nodes[].agent_id` | string | 是 | 同一项目中已发布的智能体编号。最少字符 1。最多字符 100 |
+| `nodes[].agent_id` | string | 是 | 系统中已发布的智能体编号。最少字符 1。最多字符 100 |
 | `nodes[].agent_version` | integer | 是 | 目录中的智能体版本。最小值 1 |
 | `nodes[].skill_id` | string | 是 | 该智能体已获授权的技能编号。最少字符 1。最多字符 200 |
 | `nodes[].skill_version` | string | 是 | 目录中的技能版本。最少字符 1。最多字符 100 |
@@ -1388,7 +1388,7 @@ tracking 给出跟踪对象，recommendations 给出下一步建议。
 
 ```json
 {
-  "project_id": "demo-project",
+  "project_id": "system",
   "name": "核对原文证据并回答问题",
   "nodes": [
     {
@@ -1423,7 +1423,7 @@ tracking 给出跟踪对象，recommendations 给出下一步建议。
 
 `GET /v1/workflows/{workflow_id}`
 
-项目成员按版本读取。修改前保留 version，提交时剔除只读的 id、saved、skills。
+有权限的用户按版本读取。修改前保留 version，提交时剔除只读的 id、saved、skills。
 
 ### 请求参数
 
@@ -1443,12 +1443,12 @@ tracking 给出跟踪对象，recommendations 给出下一步建议。
 
 | 字段 | 类型或可选值 | 必传或必返 | 含义与限制 |
 |---|---|---|---|
-| `project_id` | string | 是 | 工作流所属项目。最少字符 1。最多字符 100 |
+| `project_id` | string | 否 | 调用方工作空间。保存后的流程全系统复用。最少字符 1。最多字符 100。默认 `"system"` |
 | `name` | string | 是 | 流程名称。最少字符 1。最多字符 100 |
 | `nodes` | array(object) | 是 | 技能节点。最少项 1。最多项 16 |
 | `nodes[].id` | string | 是 | 图内唯一键，input 为保留字 |
 | `nodes[].label` | string | 是 | 节点名称。最少字符 1。最多字符 100 |
-| `nodes[].agent_id` | string | 是 | 同一项目中已发布的智能体编号。最少字符 1。最多字符 100 |
+| `nodes[].agent_id` | string | 是 | 系统中已发布的智能体编号。最少字符 1。最多字符 100 |
 | `nodes[].agent_version` | integer | 是 | 目录中的智能体版本。最小值 1 |
 | `nodes[].skill_id` | string | 是 | 该智能体已获授权的技能编号。最少字符 1。最多字符 200 |
 | `nodes[].skill_version` | string | 是 | 目录中的技能版本。最少字符 1。最多字符 100 |
@@ -1470,7 +1470,7 @@ tracking 给出跟踪对象，recommendations 给出下一步建议。
 
 ```json
 {
-  "project_id": "demo-project",
+  "project_id": "system",
   "name": "核对原文证据并回答问题",
   "nodes": [
     {
@@ -1508,7 +1508,7 @@ tracking 给出跟踪对象，recommendations 给出下一步建议。
 
 `PUT /v1/workflows/{workflow_id}`
 
-管理员或项目操作员提交完整图与当前版本。版本冲突先重读后合并。旧版仍可指定使用。节点和连线错误见 detail.message。
+管理员或操作员提交完整图与当前版本。版本冲突先重读后合并。旧版仍可指定使用。节点和连线错误见 detail.message。
 
 ### 请求参数
 
@@ -1520,12 +1520,12 @@ tracking 给出跟踪对象，recommendations 给出下一步建议。
 
 | 字段 | 类型或可选值 | 必传或必返 | 含义与限制 |
 |---|---|---|---|
-| `project_id` | string | 是 | 工作流所属项目。最少字符 1。最多字符 100 |
+| `project_id` | string | 否 | 调用方工作空间。保存后的流程全系统复用。最少字符 1。最多字符 100。默认 `"system"` |
 | `name` | string | 是 | 流程名称。最少字符 1。最多字符 100 |
 | `nodes` | array(object) | 是 | 技能节点。最少项 1。最多项 16 |
 | `nodes[].id` | string | 是 | 图内唯一键，input 为保留字 |
 | `nodes[].label` | string | 是 | 节点名称。最少字符 1。最多字符 100 |
-| `nodes[].agent_id` | string | 是 | 同一项目中已发布的智能体编号。最少字符 1。最多字符 100 |
+| `nodes[].agent_id` | string | 是 | 系统中已发布的智能体编号。最少字符 1。最多字符 100 |
 | `nodes[].agent_version` | integer | 是 | 目录中的智能体版本。最小值 1 |
 | `nodes[].skill_id` | string | 是 | 该智能体已获授权的技能编号。最少字符 1。最多字符 200 |
 | `nodes[].skill_version` | string | 是 | 目录中的技能版本。最少字符 1。最多字符 100 |
@@ -1593,12 +1593,12 @@ tracking 给出跟踪对象，recommendations 给出下一步建议。
 
 | 字段 | 类型或可选值 | 必传或必返 | 含义与限制 |
 |---|---|---|---|
-| `project_id` | string | 是 | 工作流所属项目。最少字符 1。最多字符 100 |
+| `project_id` | string | 否 | 调用方工作空间。保存后的流程全系统复用。最少字符 1。最多字符 100。默认 `"system"` |
 | `name` | string | 是 | 流程名称。最少字符 1。最多字符 100 |
 | `nodes` | array(object) | 是 | 技能节点。最少项 1。最多项 16 |
 | `nodes[].id` | string | 是 | 图内唯一键，input 为保留字 |
 | `nodes[].label` | string | 是 | 节点名称。最少字符 1。最多字符 100 |
-| `nodes[].agent_id` | string | 是 | 同一项目中已发布的智能体编号。最少字符 1。最多字符 100 |
+| `nodes[].agent_id` | string | 是 | 系统中已发布的智能体编号。最少字符 1。最多字符 100 |
 | `nodes[].agent_version` | integer | 是 | 目录中的智能体版本。最小值 1 |
 | `nodes[].skill_id` | string | 是 | 该智能体已获授权的技能编号。最少字符 1。最多字符 200 |
 | `nodes[].skill_version` | string | 是 | 目录中的技能版本。最少字符 1。最多字符 100 |
@@ -1620,7 +1620,7 @@ tracking 给出跟踪对象，recommendations 给出下一步建议。
 
 ```json
 {
-  "project_id": "demo-project",
+  "project_id": "system",
   "name": "核对原文证据并回答问题",
   "nodes": [
     {

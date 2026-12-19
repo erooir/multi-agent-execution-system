@@ -6,7 +6,7 @@ import copy
 import sqlite3
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -23,6 +23,7 @@ from sqlalchemy import (
 )
 from sqlalchemy import event as sa_event
 
+from ..config import DATA_DIR
 from ..resource_limits import task_slots
 from .dameng import database_url, json_scalar, supports_row_lock
 from .db_schema import SCHEMA_VERSION, metadata, schema, tables
@@ -35,7 +36,16 @@ QUEUE_POLICY_VERSION = "interactive-aging-v1"
 # queries. Other types (including nested JSON) retain the original Python
 # comparison after the project/physical-column filters.
 _REFERENCE_FILTERS = frozenset(
-    {"task_id", "agent_id", "node_id", "instance_id", "workflow_id", "definition_id", "owner_id"}
+    {
+        "task_id",
+        "task_case_id",
+        "agent_id",
+        "node_id",
+        "instance_id",
+        "workflow_id",
+        "definition_id",
+        "owner_id",
+    }
 )
 
 
@@ -76,7 +86,7 @@ class Repository:
         if engine is not None:
             self.engine = engine
             return
-        default = ROOT / ".local" / "platform-v2.sqlite3"
+        default = DATA_DIR / "platform-v2.sqlite3"
         default.parent.mkdir(parents=True, exist_ok=True)
         url = database_url(url, default)
         dialect = url.get_backend_name()
@@ -136,21 +146,24 @@ class Repository:
                 raise
 
     @contextmanager
-    def transaction(self):
+    def transaction(self, *, read_only=False):
         if self.connection is not None:
             yield self
             return
         with self.engine.connect() as conn:
             if self.engine.dialect.name == "sqlite":
-                conn.exec_driver_sql("BEGIN IMMEDIATE")
+                conn.exec_driver_sql("BEGIN" if read_only else "BEGIN IMMEDIATE")
             else:
                 conn.begin()
-            try:
-                yield Repository(engine=self.engine, connection=conn)
-                conn.commit()
-            except BaseException:
-                conn.rollback()
-                raise
+            tx = Repository(engine=self.engine, connection=conn)
+            with ExitStack() as tx.on_rollback:
+                try:
+                    yield tx
+                    conn.commit()
+                except BaseException:
+                    conn.rollback()
+                    raise
+                tx.on_rollback.pop_all()
 
     def lock_project_initialization(self):
         """Serialize first-project creation across API processes, including an empty projects table."""
@@ -223,40 +236,18 @@ class Repository:
         query = select(assets).where(assets.c.project_id == project_id, source_id.in_(keys))
         return [self._record(row) for row in self.connection.execute(query)]
 
-    def project_asset_revisions(self, project_id):
+    def project_revisions(self, kind, project_id):
         """Return the same ordering as list(), without fetching asset document CLOBs."""
         if self.connection is None:
             with self.engine.connect() as conn:
-                return Repository(engine=self.engine, connection=conn).project_asset_revisions(project_id)
-        assets = tables["data_assets"]
+                return Repository(engine=self.engine, connection=conn).project_revisions(kind, project_id)
+        table = tables[kind]
         query = (
-            select(assets.c.id, assets.c.updated_at)
-            .where(assets.c.project_id == project_id)
-            .order_by(assets.c.created_at)
+            select(table.c.id, table.c.updated_at)
+            .where(table.c.project_id == project_id)
+            .order_by(table.c.created_at)
         )
         return self.connection.execute(query).all()
-
-    def successful_case_sample_ids(self, project_id, case_id):
-        """Find candidate runs without loading unrelated task snapshots."""
-        if self.connection is None:
-            with self.engine.connect() as conn:
-                return Repository(engine=self.engine, connection=conn).successful_case_sample_ids(
-                    project_id, case_id
-                )
-        table = tables["tasks"]
-        payload = table.c.payload
-        query = (
-            select(table.c.id)
-            .where(
-                table.c.project_id == project_id,
-                table.c.status == "succeeded",
-                json_scalar(self.engine, payload, "request", "case_id") == case_id,
-                json_scalar(self.engine, payload, "request", "case_scope") == "sample",
-                json_scalar(self.engine, payload, "request", "mode") == "cloud",
-            )
-            .order_by(json_scalar(self.engine, payload, "finished_at").desc(), table.c.id)
-        )
-        return list(self.connection.execute(query).scalars())
 
     def operational_tasks(self, project_ids):
         """Read only scheduling/timing columns; do not materialize source snapshots."""

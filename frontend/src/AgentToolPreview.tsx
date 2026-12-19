@@ -121,7 +121,7 @@ function ArgumentField({
     control = (
       <input
         value={Array.isArray(value) ? value.join(",") : ""}
-        placeholder="多个字段用逗号分隔"
+        placeholder="多个列名用逗号分隔"
         onChange={(e) =>
           change(
             e.target.value
@@ -301,7 +301,7 @@ export default function AgentToolPreview({
       <summary>试用此版本的本地工具</summary>
       <p className="muted">
         智能体 v{version.version} · 工具 v{tool.version} ·
-        本地只读试用。选择此版本可读取的项目资料，执行后可以核对来源和返回值摘要。
+        试用只读取当前工作空间里勾选的资料。完成后可查看结果和来源。
       </p>
       <Field label="试用工具">
         <select
@@ -337,7 +337,7 @@ export default function AgentToolPreview({
           ))}
           {!available.length && (
             <p className="muted">
-              没有符合此工具格式和用例岗位模态的有效资料。可在「数据资料」登记匹配的原件。
+              当前没有格式匹配的资料。请先在知识库上传这项工具能读取的文件。
             </p>
           )}
         </div>

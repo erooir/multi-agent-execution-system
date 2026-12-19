@@ -15,9 +15,10 @@ def enable(repository, user):
     stock_skills = STOCK_SKILL_IDS
     skills = [item for item in available["skills"] if item["id"] in stock_skills]
     changed = []
-    for definition in repository.list("agents"):
+    for definition in service.library.records(repository, "agents"):
         if (
             not definition.get("built_in")
+            or definition.get("pending_definition")
             or definition["status"] != "published"
             or definition.get("structure") != "atomic"
             or len(definition["capabilities"]) != 1
@@ -89,12 +90,9 @@ def main():
     )
     if not administrator:
         raise SystemExit("需要一个有效管理员账号")
+    service.library.initialize(repo)
     for record in enable(repo, administrator):
         print(f"Published {record['agent_id']} v{record['version']}")
-    projects = repo.list("projects")
-    with repo.transaction() as tx:
-        for project in projects:
-            service.seed_templates(tx, project["id"])
 
 
 if __name__ == "__main__":

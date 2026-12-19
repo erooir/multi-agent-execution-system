@@ -162,7 +162,7 @@ def _record_rejected_analysis(execution, response, errors, attempt):
 
 
 async def analyze(execution):
-    from ..casework.team import catalog as cases
+    from ..casework.editions import catalog as cases
     from .runtime import TaskFailure, _model, canonical
     from .task_cases import profile_asset
     from .tool_registry import catalog

@@ -1,3 +1,4 @@
+import Graph from "./Graph";
 import { textValue } from "./taskCases";
 
 const validationLabels: Record<string, string> = {
@@ -124,6 +125,20 @@ export default function ExecutionPlanHistory({
                     {rejected || requiresData ? "未执行的拟定步骤" : "计划步骤"}
                   </strong>
                 </p>
+                {executable && (
+                  <Graph
+                    nodes={plan.steps.map(
+                      (step: Record<string, any>, i: number) => ({
+                        id: step.id || "step-" + (i + 1),
+                        label: step.label || step.name || step.id,
+                        depends_on: step.depends_on || [],
+                        description:
+                          step.goal || textValue(step.success_criteria),
+                        role: step.agent_name || step.role,
+                      }),
+                    )}
+                  />
+                )}
                 <ol>
                   {plan.steps.map((step: Record<string, any>, i: number) => (
                     <li key={step.id || i}>

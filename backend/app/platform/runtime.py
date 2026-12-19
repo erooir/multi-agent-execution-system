@@ -24,7 +24,6 @@ from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import datetime
-from pathlib import Path
 
 os.environ["AGNO_TELEMETRY"] = "false"
 
@@ -42,12 +41,11 @@ from ..model_gateway import (
     model_gateway,
     request_scope,
 )
-from .db import ROOT, TERMINAL, LeaseLost, Repository, now
+from .db import TERMINAL, LeaseLost, Repository, now
+from .library import source_allowed
 from .quality import combine_review, deterministic_quality, text_of
 from .tool_registry import permissions as agent_permissions
 
-ASSET_ROOT = ROOT / ".local" / "platform-assets"
-MAX_FILE_BYTES = 20 * 1024 * 1024
 MAX_TASK_MODEL_REQUESTS = 20
 GOAL_GUIDANCE = (
     "只按用户显式目标和quality要求交付，不自行增加完成标准；"
@@ -81,22 +79,14 @@ def canonical(value) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
 
-def _asset_path(asset: dict) -> Path:
-    path = Path(asset.get("content_ref", "")).resolve()
-    root = ASSET_ROOT.resolve()
-    if (
-        not path.is_relative_to(root)
-        or not path.is_file()
-        or path.stat().st_size
-        > (128_000_000 if asset.get("modality") in {"audio", "video"} else MAX_FILE_BYTES)
-    ):
-        raise TaskFailure("invalid_input", "输入文件不存在、超限或超出受控资产目录")
-    return path
-
-
 def _asset_bytes(asset: dict) -> bytes:
     if asset.get("content_ref"):
-        payload = _asset_path(asset).read_bytes()
+        from .service import DomainError, read_upload
+
+        try:
+            payload = read_upload(asset)
+        except DomainError as error:
+            raise TaskFailure("invalid_input", error.message) from error
     else:
         value = asset.get("content")
         payload = (value if isinstance(value, str) else canonical(value)).encode("utf-8")
@@ -110,7 +100,8 @@ def _read_content(asset: dict):
     if asset.get("content") is not None:
         return asset["content"]
     try:
-        return _asset_bytes(asset).decode("utf-8-sig")
+        encoding = "cp1252" if asset.get("media_type") == "text/csv;charset=windows-1252" else "utf-8-sig"
+        return _asset_bytes(asset).decode(encoding)
     except UnicodeDecodeError:
         raise TaskFailure("invalid_input", "文本和结构化输入必须使用 UTF-8 编码") from None
 
@@ -396,7 +387,7 @@ class Execution:
             raise TaskFailure("deadline_exceeded", "任务已超过提交时确定的截止时间")
         for frozen in self.inputs:
             asset = target.get("data_assets", frozen["id"], for_update=repository is not None)
-            if not asset or asset.get("project_id") != current["project_id"]:
+            if not source_allowed(asset, current["project_id"], self.request.get("case_id")):
                 raise TaskFailure("input_unavailable", "任务输入不存在或访问范围已变化")
             if asset.get("status") != "active":
                 raise TaskFailure("input_revoked", "任务输入已撤回")

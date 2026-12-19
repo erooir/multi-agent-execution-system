@@ -9,13 +9,58 @@ import math
 import os
 import shutil
 import sqlite3
+import sys
 import uuid
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from backend.app import config
+
 DATABASES = ("budget.sqlite3", "workbench.sqlite3", "platform-v2.sqlite3", "development-test.sqlite3")
-CONTENT_DIRECTORY = "platform-assets"
+CONTENT_DIRECTORIES = ("platform-assets", "knowledge-originals")
+
+
+def runtime_locations(root: Path):
+    active = root == config.PROJECT_ROOT
+    data_dir = config.DATA_DIR if active else root / ".local"
+    databases = {name: data_dir / name for name in DATABASES}
+    databases["budget.sqlite3"] = config.ledger_path(root, use_environment=active)
+    url = os.environ.get("HANGZHI_DATABASE_URL", "") if active else ""
+    if url:
+        from sqlalchemy.engine import make_url
+
+        db = make_url(url)
+        if db.get_backend_name() != "sqlite" or not db.database or db.database == ":memory:":
+            raise ValueError("仅能备份磁盘上的 SQLite 数据库")
+        databases["platform-v2.sqlite3"] = Path(db.database).absolute()
+    return data_dir, databases
+
+
+def restore_target(data_dir: Path, databases: dict, name: str) -> Path:
+    if name in databases:
+        path = databases[name]
+    else:
+        path = data_dir / name
+        if not path.resolve().is_relative_to(data_dir.resolve()):
+            raise ValueError("恢复路径超出运行目录")
+    if path.is_symlink() or path.is_junction():
+        raise ValueError("恢复路径不能是链接")
+    return path
+
+
+def filesystem_path(path: Path) -> Path:
+    """Windows may reject a nested backup's 64-character file name past MAX_PATH."""
+    if os.name == "nt" and len(str(path)) >= 240:
+        absolute = str(path.absolute())
+        if not absolute.startswith("\\\\?\\"):
+            return Path(
+                "\\\\?\\UNC\\" + absolute[2:] if absolute.startswith("\\\\") else "\\\\?\\" + absolute
+            )
+    return path
 
 
 def digest(path: Path) -> str:
@@ -68,29 +113,36 @@ def create_backup(root: Path, destination: Path | None = None, *, services_stopp
         raise ValueError("备份目录必须位于 .local/backups 内，不能与源文件重叠")
     if destination.exists():
         raise ValueError("备份目录已存在，不覆盖")
-    local = root / ".local"
-    if not (local / "budget.sqlite3").is_file():
-        raise ValueError("历史预算账本缺失，禁止生成看似完整的备份")
+    local, databases = runtime_locations(root)
+    if not databases["budget.sqlite3"].exists():
+        from backend.app.model_gateway import BudgetLedger
+
+        BudgetLedger.open_or_create(databases["budget.sqlite3"])
     destination.mkdir(parents=True)
     files = []
-    for name in DATABASES:
-        source = local / name
+    for name, source in databases.items():
         if source.exists():
             if source.is_symlink():
                 raise ValueError("数据库路径不能是符号链接")
             target = destination / name
             copy_database(source, target)
             files.append({"path": name, "bytes": target.stat().st_size, "sha256": digest(target)})
-    assets = local / CONTENT_DIRECTORY
-    if assets.exists():
+    for folder in CONTENT_DIRECTORIES:
+        assets = local / folder
+        if assets.is_symlink() or assets.is_junction():
+            raise ValueError("受控文件目录不能是链接")
         for source in sorted(assets.rglob("*")):
-            if source.is_symlink() or not source.resolve().is_relative_to(assets.resolve()):
+            if (
+                source.is_symlink()
+                or source.is_junction()
+                or not source.resolve().is_relative_to(assets.resolve())
+            ):
                 raise ValueError("受控文件目录含符号链接，拒绝跨目录备份")
             if source.is_file():
                 relative = source.relative_to(local)
-                target = destination / relative
+                target = filesystem_path(destination / relative)
                 target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(source, target)
+                shutil.copy2(filesystem_path(source), target)
                 files.append(
                     {"path": relative.as_posix(), "bytes": target.stat().st_size, "sha256": digest(target)}
                 )
@@ -120,11 +172,14 @@ def verify_backup(directory: Path) -> dict:
         candidate = directory / entry["path"]
         path = candidate.resolve()
         relative = path.relative_to(directory).as_posix() if path.is_relative_to(directory) else ""
-        if not relative or relative in seen or candidate.is_symlink():
+        if not relative or relative != entry["path"] or relative in seen or candidate.is_symlink():
             raise ValueError("备份文件路径不合法")
-        if relative not in DATABASES and not relative.startswith(CONTENT_DIRECTORY + "/"):
+        if relative not in DATABASES and not any(
+            relative.startswith(folder + "/") for folder in CONTENT_DIRECTORIES
+        ):
             raise ValueError("备份包含未授权运行文件")
         seen.add(relative)
+        path = filesystem_path(path)
         if path.stat().st_size != entry["bytes"] or digest(path) != entry["sha256"]:
             raise ValueError("备份文件哈希不一致")
         if relative in DATABASES:
@@ -222,11 +277,11 @@ def restore_backup(
     manifest = verify_backup(directory)
     if not manifest["cross_database_consistent"]:
         raise ValueError("备份未声明停机跨库一致性，只能单库诊断，不能整套恢复")
-    local = root / ".local"
-    current_budget = local / "budget.sqlite3"
+    local, databases = runtime_locations(root)
+    current_budget = databases["budget.sqlite3"]
     for entry in manifest["files"]:
         name = entry["path"]
-        target = _local_path(root, local / name)
+        target = restore_target(local, databases, name)
         if (
             name in DATABASES
             and name not in {"budget.sqlite3", "development-test.sqlite3"}
@@ -246,21 +301,21 @@ def restore_backup(
         name = entry["path"]
         if name == "budget.sqlite3":
             continue
-        target = _local_path(root, local / name)
+        target = restore_target(local, databases, name)
         if name == "development-test.sqlite3" and target.exists():
             merge_budget_history(directory / name, target)
             continue
         target.parent.mkdir(parents=True, exist_ok=True)
-        staged = target.with_name(target.name + ".restore-" + uuid.uuid4().hex)
-        shutil.copy2(directory / name, staged)
-        staged.replace(target)
+        staged = filesystem_path(target.with_name(".restore-" + uuid.uuid4().hex))
+        shutil.copy2(filesystem_path(directory / name), staged)
+        staged.replace(filesystem_path(target))
     result = {
         "restored_at": datetime.now(UTC).isoformat(),
         "source": str(directory),
         "pre_restore_backup": str(before_backup) if before_backup else None,
         "budget": budget_result,
     }
-    report = local / "backups" / f"restore-{uuid.uuid4().hex}.json"
+    report = root / ".local" / "backups" / f"restore-{uuid.uuid4().hex}.json"
     report.parent.mkdir(parents=True, exist_ok=True)
     report.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
     return result

@@ -1134,18 +1134,19 @@
         "tags": [
           "下游对接"
         ],
-        "summary": "按项目、智能体及技能查目录",
+        "summary": "按智能体与技能查询系统目录",
         "operationId": "skills_v1_skills_get",
         "parameters": [
           {
             "name": "project_id",
             "in": "query",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string",
+              "default": "system",
               "title": "Project Id"
             },
-            "description": "本人获授权的项目编号。"
+            "description": "兼容已有调用的工作空间编号，传入会校验访问权。省略时查询系统目录。"
           },
           {
             "name": "agent_name",
@@ -1162,7 +1163,7 @@
               ],
               "title": "Agent Name"
             },
-            "description": "智能体名称，精确匹配。省略查询项目中全部可编排智能体。"
+            "description": "智能体名称，精确匹配。省略查询全部可编排智能体。"
           },
           {
             "name": "skill_name",
@@ -1230,7 +1231,7 @@
             }
           }
         },
-        "description": "返回对象数组，未命中返回 []。只列可用于此编排的已发布、授权且依赖有效的项目技能。"
+        "description": "返回对象数组，未命中返回 []。只列可用于此编排的已发布、授权且依赖有效的系统技能。"
       }
     },
     "/v1/workflows/draft": {
@@ -1315,7 +1316,7 @@
             }
           }
         },
-        "description": "管理员或项目操作员生成可编辑草稿。默认按技能名和关键词本地匹配。显式传 public_egress_authorized=true 时复用任务模型规划，可能计费，失败返回错误。两种方式都只返回图，不建任务、不执行、不发布。"
+        "description": "管理员或操作员生成可编辑草稿。默认按技能名和关键词本地匹配。显式传 public_egress_authorized=true 时复用任务模型规划，可能计费，失败返回错误。两种方式都只返回图，不建任务、不执行、不发布。"
       }
     },
     "/v1/workflows": {
@@ -1370,7 +1371,7 @@
                   "$ref": "#/components/schemas/Saved"
                 },
                 "example": {
-                  "project_id": "demo-project",
+                  "project_id": "system",
                   "name": "核对原文证据并回答问题",
                   "nodes": [
                     {
@@ -1413,7 +1414,7 @@
             }
           }
         },
-        "description": "管理员或项目操作员校验后保存首版。input 代表同一批冻结来源。连线传递前驱结果。执行时保留指定版本智能体的指令，追加本节点要求，按绑定的技能和授权工具运行。"
+        "description": "管理员或操作员校验后保存后流程可跨工作空间共用，返回的 project_id 为 system。业务任务仍传实际工作空间编号。input 代表同一批冻结来源。连线传递前驱结果。执行时保留指定版本智能体的指令，追加本节点要求，按绑定的技能和授权工具运行。"
       }
     },
     "/v1/workflows/{workflow_id}": {
@@ -1480,7 +1481,7 @@
                   "$ref": "#/components/schemas/Saved"
                 },
                 "example": {
-                  "project_id": "demo-project",
+                  "project_id": "system",
                   "name": "核对原文证据并回答问题",
                   "nodes": [
                     {
@@ -1526,7 +1527,7 @@
             }
           }
         },
-        "description": "项目成员按版本读取。修改前保留 version，提交时剔除只读的 id、saved、skills。"
+        "description": "有权限的用户按版本读取。修改前保留 version，提交时剔除只读的 id、saved、skills。"
       },
       "put": {
         "tags": [
@@ -1609,7 +1610,7 @@
                   "$ref": "#/components/schemas/Saved"
                 },
                 "example": {
-                  "project_id": "demo-project",
+                  "project_id": "system",
                   "name": "核对原文证据并回答问题",
                   "nodes": [
                     {
@@ -1669,7 +1670,7 @@
             }
           }
         },
-        "description": "管理员或项目操作员提交完整图与当前版本。版本冲突先重读后合并。旧版仍可指定使用。节点和连线错误见 detail.message。"
+        "description": "管理员或操作员提交完整图与当前版本。版本冲突先重读后合并。旧版仍可指定使用。节点和连线错误见 detail.message。"
       }
     }
   },
@@ -2354,7 +2355,8 @@
             "maxLength": 100,
             "minLength": 1,
             "title": "Project Id",
-            "description": "所属项目"
+            "description": "调用方工作空间，可省略",
+            "default": "system"
           },
           "description": {
             "type": "string",
@@ -2387,7 +2389,6 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "project_id",
           "description"
         ],
         "title": "Draft"
@@ -2694,7 +2695,8 @@
             "maxLength": 100,
             "minLength": 1,
             "title": "Project Id",
-            "description": "工作流所属项目"
+            "description": "调用方工作空间。保存后的流程全系统复用",
+            "default": "system"
           },
           "name": {
             "type": "string",
@@ -2734,7 +2736,6 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "project_id",
           "name",
           "nodes",
           "links",
@@ -3258,7 +3259,8 @@
             "maxLength": 100,
             "minLength": 1,
             "title": "Project Id",
-            "description": "工作流所属项目"
+            "description": "调用方工作空间。保存后的流程全系统复用",
+            "default": "system"
           },
           "name": {
             "type": "string",
@@ -3304,7 +3306,6 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "project_id",
           "name",
           "nodes",
           "links",
@@ -3320,7 +3321,8 @@
             "maxLength": 100,
             "minLength": 1,
             "title": "Project Id",
-            "description": "工作流所属项目"
+            "description": "调用方工作空间。保存后的流程全系统复用",
+            "default": "system"
           },
           "name": {
             "type": "string",
@@ -3391,7 +3393,6 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "project_id",
           "name",
           "nodes",
           "links",
@@ -3522,7 +3523,7 @@
             "maxLength": 100,
             "minLength": 1,
             "title": "Agent Id",
-            "description": "同一项目中已发布的智能体编号"
+            "description": "系统中已发布的智能体编号"
           },
           "agent_version": {
             "type": "integer",

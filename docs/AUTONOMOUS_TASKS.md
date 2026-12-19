@@ -34,6 +34,8 @@ Worker 在需要资料时先查当前项目的有效来源。按指定来源或�
 | `POST /task-cases` | 创建任务；提供 `project_id`、`goal`、`idempotency_key`，可补交付要求与额度 |
 | `GET /task-cases?project_id=…` | 本人的任务列表 |
 | `GET /task-cases/{id}` | 资料需求、进展、计划、结果、审核与轨迹 |
+| `PUT /task-cases/{id}/title` | 会话用户修改任务名称，请求体为 `{"title":"月度情况汇总"}` |
+| `POST /task-cases/{id}/materials` | 会话用户在任务里添加本地文件或从当前工作空间选取资料 |
 | `DELETE /task-cases/{id}` | 删除本人的任务记录；必须没有运行中的执行，历史账务与引用保留 |
 | `GET /task-cases/{id}/outcome` | 上层应用读取交付、引用及缺口 |
 | `POST /task-cases/{id}/authorize-cloud` | 任务属主对任务及公开来源授权云处理 |
@@ -47,7 +49,17 @@ Worker 在需要资料时先查当前项目的有效来源。按指定来源或�
 | `GET /task-cases/{id}/result/download` | 下载当前可见的结果与审核 JSON |
 | `GET /task-cases/{id}/sources/{asset}/download` | 下载授权原件；PDF 引用附带页码定位 |
 
-JSON 提交示例（合成数据，token 从环境或密钥存储读取）：
+### 网页选择和补交资料
+
+使用任务所属账号的登录会话，向 `/task-cases/{id}/materials` 发送 `multipart/form-data`。同一批可重复使用 `files` 字段传多份文件，也可重复使用 `input_refs` 传工作空间资料编号。两类合计 1 至 50 份。普通文件每份最大 10 MB，音视频每份最大 128 MB，整批文件合计最大 128 MB。文本和 JSON 用 UTF-8。同一批文件不能重名。
+
+每次提交生成一个 `idempotency_key`，网络中断后原样重试应复用该值。更换资料后使用新值。可选填 `requirement_id` 指定资料用途。云任务上传新文件前需确认资料允许公开使用，传 `public_confirmed=true`。此项只说明文件的使用范围，调用云模型仍需通过任务授权。
+
+成功返回 HTTP 201 和更新后的任务。任一文件验证失败时整批不写入。任务已保存而上传失败时，从同一任务补交即可。上游的单任务凭据只用于下方的 `ingest` 接口。
+
+### 上游按任务提交
+
+以下是使用合成数据向 `/task-cases/{id}/ingest` 提交的 JSON。令牌从环境或密钥存储读取。
 
 ```json
 {

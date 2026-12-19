@@ -11,7 +11,6 @@ import csv
 import hashlib
 import io
 import json
-import mimetypes
 import re
 import secrets
 from datetime import UTC, datetime, timedelta
@@ -22,9 +21,10 @@ from docx.opc.exceptions import PackageNotFoundError
 from openpyxl.utils.exceptions import InvalidFileException
 from pypdf.errors import PdfReadError
 
-from ..casework import intake_plan, team
+from ..casework import editions, intake_plan
 from . import edition_intake
 from . import service as s
+from .asset_originals import file_fields
 from .contracts import AgentInput
 from .db import TERMINAL
 from .task_case_contracts import DataSubmissionInput, TaskCaseInput
@@ -64,7 +64,7 @@ def _available(tx, record):
         else tx.list("data_assets", record["project_id"])
     )
     for asset in candidates:
-        if not asset or asset.get("project_id") != record["project_id"]:
+        if not s.library.source_allowed(asset, record["project_id"], record.get("edition_case_id")):
             continue
         if asset.get("task_case_id") and asset["task_case_id"] != record["id"]:
             continue
@@ -76,36 +76,12 @@ def _available(tx, record):
     return result
 
 
-def _case_match(goal):
-    normalized = intake_plan._normal(goal)
-    casualty_domain = bool(
-        re.search(r"伤亡|平民|死亡|受伤|ohchr|casualt|civilian|killed|injured", normalized)
-    )
-    ranked = sorted(
-        ((intake_plan._intent(code, normalized, profile), code) for code, profile in team.catalog().items()),
-        reverse=True,
-    )
-    score, code = ranked[0]
-    if score >= 6 and (score > ranked[1][0] or score >= 10) and (code != "B05" or casualty_domain):
-        return code
-    # A monthly reconciliation request can mention a chart/report without a case label.
-    if (
-        casualty_domain
-        and re.search(r"月度|每月|monthly", normalized)
-        and re.search(r"复算|核对|核查|合计|总数|reconcil", normalized)
-    ):
-        return "B05"
-    return None
-
-
 def _requirements(record, assets):
-    code = None if record.get("uses_project_edition") else _case_match(record["goal"])
     forced = record["data_requirement"]
     data_needed = forced == "required" or (
         forced == "auto"
         and (
-            code
-            or re.search(
+            re.search(
                 r"资料|数据|文件|报告|表格|图片|图像|音频|视频|统计|提取|转写|比较|对比|复算|核查|核对|上传|csv|pdf|dataset",
                 record["goal"],
                 re.IGNORECASE,
@@ -114,30 +90,32 @@ def _requirements(record, assets):
     )
     if forced == "none":
         data_needed = False
-        code = None
     if not data_needed:
-        return [], code
-    profile = team.catalog().get(code, {}) if code else {}
-    titles = profile.get("inputs", ["支持任务目标的参考资料"])
+        return [], None
     refs = set(record.get("input_refs", []))
     submitted = [a for a in assets if a["id"] in refs]
     profiles = [profile_asset(a) for a in submitted]
-    valid = any(p["readable"] and p["nonempty"] for p in profiles)
-    if code == "B05" and submitted:
-        valid = any(
-            p["readable"]
-            and p["nonempty"]
-            and (
-                p.get("pages")
-                or bool({"month", "deaths", "injured", "月份", "死亡", "受伤"} & set(p.get("fields", [])))
+    monthly = re.search(r"月度|每月|逐月|monthly", record["goal"], re.IGNORECASE)
+
+    def usable(profile):
+        if not profile["readable"] or not profile["nonempty"]:
+            return False
+        columns = profile.get("fields")
+        return (
+            not monthly
+            or not columns
+            or any(
+                re.search(r"月|日|时|期|年|month|date|time|period|year|yyyy", str(c), re.IGNORECASE)
+                for c in columns
             )
-            for p in profiles
         )
+
+    valid = any(usable(p) for p in profiles)
     matches = []
     terms = intake_plan._terms(intake_plan._normal(record["goal"]))
     for asset in assets:
         name = intake_plan._normal(asset["name"] + " " + asset.get("source_id", ""))
-        if (code and code.lower() in name) or any(term in name for term in terms):
+        if any(term in name for term in terms):
             matches.append(asset["id"])
     # Requirements are a single evidence bundle; its fields can live in one PDF.
     return [
@@ -145,9 +123,9 @@ def _requirements(record, assets):
             "id": "reference-data",
             "title": "任务参考资料",
             "required": True,
-            "description": "；".join(titles) + "。平台将检查内容、覆盖范围与来源，文件存在不代表数据完整。",
-            "formats": (["PDF", "JSON", "CSV", "XLSX"] if code == "B05" else FORMATS),
-            "fields": profile.get("record_fields", []),
+            "description": "请选择或上传完成任务需要的材料，系统会检查文件是否可读。",
+            "formats": FORMATS,
+            "fields": [],
             "status": "provided" if valid else "available" if matches else "missing",
             "matched_asset_ids": matches,
             "profiles": [
@@ -159,14 +137,16 @@ def _requirements(record, assets):
                 }
                 for p in profiles
             ],
-            "validation": "执行时核验实际内容、时间范围、口径与交付字段",
+            "validation": "按月统计需要包含日期或月份的资料"
+            if monthly and profiles and not valid
+            else "执行时会核对内容和时间范围",
         }
-    ], code
+    ], None
 
 
 def profile_asset(asset):
     """Inspect actual file structure locally; never infer completeness from a filename."""
-    from .runtime import _asset_bytes
+    from .runtime import TaskFailure, _asset_bytes, _read_content
 
     result = {
         "asset_id": asset["id"],
@@ -225,7 +205,7 @@ def profile_asset(asset):
             )
             return result
         if value is None:
-            value = _asset_bytes(asset).decode("utf-8-sig")
+            value = _read_content(asset)
         if media == "text/csv":
             reader = csv.DictReader(io.StringIO(value))
             fields = reader.fieldnames or []
@@ -247,6 +227,7 @@ def profile_asset(asset):
                 readable=isinstance(value, str), nonempty=bool(str(value).strip()), characters=len(str(value))
             )
     except (
+        TaskFailure,
         OSError,
         ValueError,
         TypeError,
@@ -268,11 +249,9 @@ def missing_source_ids(tx, row):
     present = set()
     for ref in row.get("input_refs", []):
         asset = tx.get("data_assets", ref)
-        if (
-            not asset
-            or asset["project_id"] != row["project_id"]
-            or asset.get("task_case_id") not in {None, row["id"]}
-        ):
+        if not s.library.source_allowed(asset, row["project_id"], row.get("edition_case_id")) or asset.get(
+            "task_case_id"
+        ) not in {None, row["id"]}:
             continue
         try:
             s.usable_task_input(asset)
@@ -300,7 +279,7 @@ def refresh_missing(tx, row):
 
 
 def create(body, user, repository, *, downstream=None):
-    body = TaskCaseInput.model_validate(body).model_dump()
+    body = TaskCaseInput.model_validate(body).model_dump(exclude_none=True)
     _principal(user)
     with repository.transaction() as tx:
         s.project_access(body["project_id"], user, repository=tx)
@@ -338,7 +317,6 @@ def create(body, user, repository, *, downstream=None):
                 input_refs=downstream["refs"],
                 intake={},
                 matched_case_id=None,
-                uses_project_edition=False,
                 requirements=[
                     {
                         "id": "sources",
@@ -355,13 +333,14 @@ def create(body, user, repository, *, downstream=None):
             tx.put("task_cases", row)
             s.audit(tx, row["project_id"], "task_case.created", cid, user)
             return start(cid, user, tx)
-        edition = project.get("scenario_edition")
-        row["uses_project_edition"] = bool(edition)
-        case = (
-            edition_intake.match(project, row["title"] + "\n" + row["goal"])
-            if edition and row["data_requirement"] != "none"
-            else None
-        )
+        scenario = row.get("scenario_id")
+        case = None
+        if scenario and scenario != "custom":
+            case = editions.entry(tx, project, scenario)
+            if not case:
+                s.fail("case_archived", "该场景已停用，请重新选择。", 422)
+        elif not scenario and row["data_requirement"] != "none":
+            case = edition_intake.match(project, row["title"] + "\n" + row["goal"], editions.profiles(tx))
         if case:
             if row["mode"] != "cloud":
                 s.fail("case_model_required", "当前目录的用例需要选择模型调用。", 422)
@@ -385,9 +364,12 @@ def create(body, user, repository, *, downstream=None):
 
 
 def _status(tx, row):
+    return _run_status(row, tx.get("tasks", row["task_id"]) if row.get("task_id") else None)
+
+
+def _run_status(row, task):
     if row["status"] == "cancelled":
         return "cancelled"
-    task = tx.get("tasks", row["task_id"]) if row.get("task_id") else None
     if task and task.get("task_case_id") == row["id"]:
         if task.get("task_case_phase") == "requirements" and task["status"] not in TERMINAL:
             return "analyzing_requirements"
@@ -429,11 +411,9 @@ def submit(case_id, body, user, repository, *, replace_sources=False):
             s.fail("unknown_requirement", "资料引用了不存在的需求", 422)
         for asset_id in body["input_refs"]:
             asset = tx.get("data_assets", asset_id)
-            if (
-                not asset
-                or asset["project_id"] != row["project_id"]
-                or asset.get("task_case_id") not in {None, case_id}
-            ):
+            if not s.library.source_allowed(
+                asset, row["project_id"], row.get("edition_case_id")
+            ) or asset.get("task_case_id") not in {None, case_id}:
                 s.fail("permission_denied", "资料不属于当前项目或此任务的授权范围", 403)
             s.usable_task_input(asset)
             s.verify_frozen_asset(asset, asset)
@@ -533,12 +513,12 @@ def _save_scoped_agent(tx, row, suffix, step, available):
         reuse = tx.get("agents", step["reuse_agent_id"])
         if (
             not reuse
-            or reuse["project_id"] != row["project_id"]
+            or not s.library.available(reuse, row["project_id"])
             or reuse.get("scope") != "reusable"
             or reuse.get("status") != "published"
             or reuse.get("candidate_status") != "promoted"
         ):
-            s.fail("agent_reuse_denied", "规划引用的智能体未通过复用评测或不属于本项目", 403)
+            s.fail("agent_reuse_denied", "选中的智能体还没有通过复用评测", 403)
         version = tx.get("agent_versions", f"{reuse['id']}:{reuse['current_version']}")
         validate_frozen(version, tx)
         if set(step["tool_ids"]) != {t["tool_id"] for t in version.get("tool_refs", [])}:
@@ -672,8 +652,6 @@ def start(case_id, user, repository):
             s.fail("data_egress_blocked", "请明确授权将任务说明与所选公开资料交给云模型", 403)
         edition_code = row.get("edition_case_id")
         project = tx.get("projects", row["project_id"])
-        if project.get("scenario_edition") and row.get("matched_case_id") and not edition_code:
-            s.fail("case_archived", "项目目录已更新，请用当前用例新建任务。", 409)
         if (
             row["mode"] == "cloud"
             and not edition_code
@@ -689,13 +667,9 @@ def start(case_id, user, repository):
         code = row.get("matched_case_id")
         flow_id = None
         if edition_code:
-            from ..casework import editions
-
             edition_intake.current(tx, project, row)
-            flow_id = editions.workflow_id(row["project_id"], edition_code)
-        elif code:
-            team.install(row["project_id"], worker, tx, case_id=code, upgrade=True)
-        else:
+            flow_id = editions.workflow_id(edition_code)
+        elif not code:
             if row["mode"] != "cloud":
                 s.fail(
                     "local_model_unavailable",
@@ -782,6 +756,16 @@ def cancel(case_id, user, repository):
         return view(tx, row, user)
 
 
+def rename(case_id, title, user, repository):
+    """Only change the display title. The work order and its frozen runs remain intact."""
+    with repository.transaction() as tx:
+        row = required(tx, case_id, user, write=True)
+        if row["title"] != title:
+            row = tx.put("task_cases", {**row, "title": title})
+            s.audit(tx, row["project_id"], "task_case.renamed", case_id, user)
+        return view(tx, row, user, summary=True)
+
+
 def delete(case_id, user, repository):
     """Hide a user task while retaining its execution, reference and billing history."""
     with repository.transaction() as tx:
@@ -813,18 +797,95 @@ def delete(case_id, user, repository):
 
 
 def get(case_id, user, repository):
-    with repository.transaction() as tx:
+    with repository.transaction(read_only=True) as tx:
         return view(tx, required(tx, case_id, user), user)
 
 
-def history(project_id, user, repository):
-    with repository.transaction() as tx:
+def history(project_id, user, repository, *, compact=False):
+    with repository.transaction(read_only=True) as tx:
         s.project_access(project_id, user, repository=tx)
-        return [
-            view(tx, row, user, summary=True)
+        rows = [
+            row
             for row in reversed(tx.list("task_cases", project_id))
             if not row.get("deleted_at") and (row["owner_id"] == user["id"] or user.get("role") == "admin")
         ]
+        if compact and rows:
+            return _history_rows(tx, rows)
+        return [view(tx, row, user, summary=True) for row in rows]
+
+
+def _file_stamp(key):
+    try:
+        path = s.asset_file({"id": key, "content_ref": key})
+        info = path.stat()
+        return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+    except (OSError, s.DomainError):
+        return None
+
+
+def _history_rows(tx, rows):
+    """Reuse a verified list status only. Never cache user text, contents or permissions here."""
+    project_id = rows[0]["project_id"]
+    tasks = dict(tx.project_revisions("tasks", project_id))
+    sources = dict(tx.project_revisions("data_assets", project_id))
+    if any(row.get("edition_case_id") for row in rows):
+        sources.update(tx.project_revisions("data_assets", s.library.LIBRARY_ID))
+    receipts = tuple(tx.project_revisions("data_submissions", project_id))
+    lock, cache = s._project_cache(tx.engine, "task_cases", project_id)
+    output = []
+    with lock:
+        if cache.get("receipts") != receipts:
+            cache.clear()
+            cache["receipts"] = receipts
+        for row in rows:
+            key = row["id"]
+            previous = cache.get(key)
+            run_versions = tuple((tid, tasks.get(tid)) for tid in _run_ids(row))
+            stamp = row["updated_at"], run_versions
+            if (
+                previous
+                and previous["stamp"] == stamp
+                and all(sources.get(aid) == rev for aid, rev in previous["sources"].items())
+                and all(_file_stamp(aid) == info for aid, info in previous["files"].items())
+                and datetime.now(UTC) < previous["expires"]
+            ):
+                status, withheld = previous["status"], False
+            else:
+                seen = {}
+                runs, _, withheld = case_source_context(tx, row, observed=seen)
+                status = _run_status(row, next((r for r in runs if r["id"] == row.get("task_id")), None))
+                cache.pop(key, None)
+                if not withheld:
+                    files = {aid: _file_stamp(aid) for aid, a in seen.items() if a.get("content_ref")}
+                    if all(files.values()):
+                        cache[key] = {
+                            "stamp": stamp,
+                            "status": status,
+                            "sources": {aid: a["updated_at"] for aid, a in seen.items()},
+                            "files": files,
+                            "expires": min(
+                                (s.timestamp(a["expires_at"]) for a in seen.values()),
+                                default=datetime.max.replace(tzinfo=UTC),
+                            ),
+                        }
+            item = {
+                k: row.get(k)
+                for k in (
+                    "id",
+                    "project_id",
+                    "title",
+                    "goal",
+                    "output_requirements",
+                    "mode",
+                    "created_at",
+                    "updated_at",
+                )
+            }
+            item.update(status=status, content_withheld=withheld)
+            if withheld:
+                item.update(title="任务资料已不可用", goal="", output_requirements="")
+            output.append(item)
+    return output
 
 
 def _case_accounting(row):
@@ -871,9 +932,13 @@ def _case_accounting(row):
     return totals, models
 
 
-def case_source_context(tx, row):
+def _run_ids(row):
+    return dict.fromkeys([*row.get("task_ids", []), *([row["task_id"]] if row.get("task_id") else [])])
+
+
+def case_source_context(tx, row, *, observed=None):
     """All deliveries and traces depend on the case's complete input history."""
-    task_ids = dict.fromkeys([*row.get("task_ids", []), *([row["task_id"]] if row.get("task_id") else [])])
+    task_ids = _run_ids(row)
     runs = []
     missing_run = False
     for task_id in task_ids:
@@ -886,18 +951,16 @@ def case_source_context(tx, row):
     refs = set(row.get("input_refs", []))
     for receipt in submissions:
         refs.update(receipt.get("input_refs", []))
-    assets = {}
+    assets = observed if observed is not None else {}
     frozen_ids = set()
 
     def current(asset_id):
         if asset_id not in assets:
             assets[asset_id] = tx.get("data_assets", asset_id)
         asset = assets[asset_id]
-        if (
-            not asset
-            or asset.get("project_id") != row["project_id"]
-            or asset.get("task_case_id") not in (None, row["id"])
-        ):
+        if not s.library.source_allowed(asset, row["project_id"], row.get("edition_case_id")) or asset.get(
+            "task_case_id"
+        ) not in (None, row["id"]):
             s.fail("missing_input", "来源不存在或超出本任务授权", 409)
         return asset
 
@@ -1136,10 +1199,10 @@ def view(tx, row, user, *, summary=False):
     out = {key: row.get(key) for key in keys}
     if out.get("intake"):
         out["intake"] = {k: v for k, v in out["intake"].items() if k != "claim"}
-    out["status"] = _status(tx, row)
-    task = tx.get("tasks", row["task_id"]) if row.get("task_id") else None
-    out["task_type"] = task["request"]["task_type"] if task else None
     runs, submissions, withheld = case_source_context(tx, row)
+    task = next((r for r in runs if r["id"] == row.get("task_id")), None)
+    out["status"] = _run_status(row, task)
+    out["task_type"] = task["request"]["task_type"] if task else None
     if withheld:
         out.update(
             content_withheld=True,
@@ -1169,6 +1232,10 @@ def view(tx, row, user, *, summary=False):
     out["evaluation_eligible"] = not withheld and evaluation_sample_eligible(task, tx)
     if summary:
         return out
+    out["can_add_materials"] = (
+        not (withheld or row.get("downstream") or row.get("edition_case_id") or row.get("source_ids"))
+        and out["status"] in EDITABLE
+    )
     out["available_assets"] = [
         {
             k: a.get(k)
@@ -1445,9 +1512,7 @@ def ingest_identity(case_id, token, repository):
         (
             v
             for v in row.get("ingest_tokens", [])
-            if secrets.compare_digest(v["hash"], digest)
-            and not v.get("revoked")
-            and s.timestamp(v["expires_at"]) > datetime.now(UTC)
+            if secrets.compare_digest(v["hash"], digest) and not v.get("revoked") and not s.expired(v)
         ),
         None,
     )
@@ -1480,7 +1545,7 @@ def _reject_duplicate_version(tx, row, source_id, version, checksum):
         if asset["source_id"] == source_id and asset["source_version"] == version:
             if asset["checksum"] != checksum:
                 s.fail("source_version_conflict", "同一来源版本的内容已变化，请提交新的来源版本", 409)
-            s.fail("duplicate_source_version", "此来源版本已经接入；重试请沿用原幂等键", 409)
+            s.fail("duplicate_source_version", "此版本已经添加到任务中，无需重复提交", 409)
 
 
 def ingest_inline(case_id, body, user, repository):
@@ -1545,6 +1610,96 @@ def ingest_inline(case_id, body, user, repository):
         return view(tx, tx.get("task_cases", case_id), user)
 
 
+def _store_file(tx, row, user, filename, content, fields, classification, source_id, version, provenance):
+    asset = s.create_asset(
+        {
+            "project_id": row["project_id"],
+            "name": Path(filename).name[:150],
+            **fields,
+            "source_id": source_id,
+            "source_version": version,
+            "provenance": provenance,
+            "classification": classification,
+        },
+        _principal(user),
+        tx,
+        file_data=content,
+    )
+    return tx.put("data_assets", {**asset, "task_case_id": row["id"], "owner_id": row["owner_id"]})
+
+
+def attach_materials(case_id, uploads, input_refs, requirement, key, user, repository):
+    """One batch, one revision. No partial-start race when a user selects several files."""
+    prepared = [
+        (name, content, file_fields(name, content), hashlib.sha256(content).hexdigest())
+        for name, content in uploads
+    ]
+    names = [Path(name).name.casefold() for name, _, _, _ in prepared]
+    if len(names) != len(set(names)):
+        s.fail("duplicate_file_name", "有同名文件，请先区分文件名再上传", 422)
+    signature = s.digest([[(name, checksum) for name, _, _, checksum in prepared], input_refs, requirement])
+    key = "owner-" + key
+    sid = s.digest([case_id, "submission", key])[:48]
+    with repository.transaction() as tx:
+        row = required(tx, case_id, user, write=True)
+        if row.get("edition_case_id") or row.get("source_ids") or row.get("downstream"):
+            s.fail("fixed_sources", "任务已指定资料来源，不能添加其他文件", 409)
+        if old := tx.get("data_submissions", sid):
+            if old.get("upload_hash") != signature:
+                s.fail("idempotency_conflict", "这次提交的文件已改变，请重新选择", 409)
+            return view(tx, row, user)
+        _editable(tx, row)
+        if requirement and requirement not in {r["id"] for r in row["requirements"]}:
+            s.fail("unknown_requirement", "任务的资料需求已变化，请重新选择", 422)
+        if input_refs and user["role"] not in {"admin", "operator"}:
+            s.fail("permission_denied", "当前账号只能上传任务专用资料", 403)
+        selected = []
+        cloud = row["mode"] == "cloud"
+        for ref in dict.fromkeys(input_refs):
+            item = tx.get("data_assets", ref)
+            if not item or item["project_id"] != row["project_id"] or item.get("task_case_id"):
+                s.fail("permission_denied", "只能选择当前工作空间的资料", 403)
+            if cloud and item["classification"] != "public":
+                s.fail("data_egress_blocked", "云端任务仅能使用公开资料", 403)
+            if ref not in row["input_refs"]:
+                selected.append(ref)
+        for name, content, fields, checksum in prepared:
+            source = "task-file:" + s.digest([case_id, Path(name).name.casefold()])
+            version = "sha256:" + checksum
+            _reject_duplicate_version(tx, row, source, version, checksum)
+            asset = _store_file(
+                tx,
+                row,
+                user,
+                name,
+                content,
+                fields,
+                "public" if cloud else "local",
+                source,
+                version,
+                "任务页面上传",
+            )
+            selected.append(asset["id"])
+        if not selected:
+            s.fail("duplicate_submission", "所选资料已与任务关联", 409)
+        submit(
+            case_id,
+            {
+                "input_refs": selected,
+                "requirement_ids": [requirement] if requirement else [],
+                "idempotency_key": key,
+            },
+            user,
+            tx,
+            replace_sources=True,
+        )
+        tx.put(
+            "data_submissions",
+            {**tx.get("data_submissions", sid), "upload_hash": signature, "transport": "owner"},
+        )
+        return view(tx, tx.get("task_cases", case_id), user)
+
+
 def upload(
     case_id,
     filename,
@@ -1559,69 +1714,7 @@ def upload(
     source_version=None,
     provenance=None,
 ):
-    suffix = Path(filename).suffix.lower()
-    known = {
-        ".txt",
-        ".md",
-        ".csv",
-        ".json",
-        ".jsonl",
-        ".pdf",
-        ".docx",
-        ".xlsx",
-        ".png",
-        ".jpg",
-        ".jpeg",
-        ".wav",
-        ".mp3",
-        ".flac",
-        ".ogg",
-        ".m4a",
-        ".mp4",
-        ".webm",
-        ".mov",
-        ".geojson",
-        ".srt",
-        ".vtt",
-    }
-    if suffix not in known:
-        s.fail("unsupported_format", "尚未支持此文件格式", 422)
-    media = {
-        ".jsonl": "application/x-ndjson",
-        ".geojson": "application/geo+json",
-        ".srt": "application/x-subrip",
-        ".csv": "text/csv",
-        ".md": "text/markdown",
-    }.get(suffix, mimetypes.guess_type(filename)[0] or "application/octet-stream")
-    modality = next(
-        (kind for kind in ("image", "audio", "video") if media.startswith(kind + "/")),
-        "structured" if suffix in {".json", ".jsonl", ".csv", ".xlsx", ".geojson"} else "text",
-    )
-    limit = 128_000_000 if modality in {"audio", "video"} else 10_000_000
-    if not content or len(content) > limit:
-        s.fail("input_too_large", "文件为空或超出此类型的大小限制", 413)
-    value = None
-    if modality in {"text", "structured"} and suffix not in {".pdf", ".docx", ".xlsx"}:
-        try:
-            value = content.decode("utf-8-sig")
-            if suffix in {".json", ".geojson"}:
-                value = json.loads(value)
-        except (UnicodeDecodeError, ValueError):
-            s.fail("invalid_input", "文本需UTF-8编码；JSON需有效结构", 422)
-    if modality == "image":
-        from io import BytesIO
-
-        from PIL import Image
-
-        try:
-            with Image.open(BytesIO(content)) as image:
-                if image.width * image.height > 25_000_000:
-                    s.fail("input_too_large", "图片像素超限", 413)
-                image.verify()
-        except (OSError, ValueError):
-            s.fail("invalid_media", "图片无法解码", 422)
-    if isinstance(value, str) and len(value.encode()) > 1_900_000:
-        value = None
+    fields = file_fields(filename, content)
     with repository.transaction() as tx:
         row = required(tx, case_id, user, write=True)
         inner_key = "upload-" + s.digest(key)[:48]
@@ -1642,23 +1735,18 @@ def upload(
         file_hash = hashlib.sha256(content).hexdigest()
         source_version = source_version or "sha256:" + file_hash
         _reject_duplicate_version(tx, row, source_id, source_version, file_hash)
-        asset = s.create_asset(
-            {
-                "project_id": row["project_id"],
-                "name": Path(filename).name,
-                "modality": modality,
-                "media_type": media,
-                "content": value,
-                "source_id": source_id,
-                "source_version": source_version,
-                "provenance": provenance or "上游接口提交的任务专用原始资料",
-                "classification": classification,
-            },
-            _principal(user),
+        asset = _store_file(
             tx,
-            file_data=content,
+            row,
+            user,
+            filename,
+            content,
+            fields,
+            classification,
+            source_id,
+            source_version,
+            provenance or "上游接口提交的任务专用原始资料",
         )
-        asset = tx.put("data_assets", {**asset, "task_case_id": case_id, "owner_id": user["id"]})
         submit(
             case_id,
             {

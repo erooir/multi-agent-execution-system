@@ -16,7 +16,7 @@ from backend.tests.test_v2_platform import ADMIN, asset, project, task_body
 db = fixtures.db
 
 
-def test_capability_route_contract_and_legacy_compatibility(db, monkeypatch):
+def test_system_catalog_contract_and_scoped_usage(db, monkeypatch):
     p = project(db)
     monkeypatch.setattr(api, "repo", db)
     monkeypatch.setattr(service, "repo", db)
@@ -27,14 +27,18 @@ def test_capability_route_contract_and_legacy_compatibility(db, monkeypatch):
         == 1
     )
     with TestClient(app) as client:
-        assert isinstance(client.get("/api/v2/capabilities").json(), list)
+        shared = client.get("/api/v2/capabilities").json()
+        assert shared["capabilities"] and shared["tools"]
         response = client.get("/api/v2/capabilities", params={"project_id": p["id"]})
         assert response.status_code == 200
         assert response.json()["tools"]
         schema = app.openapi()["paths"]["/api/v2/capabilities"]["get"]
-        assert schema["responses"]["200"]["content"]["application/json"]["schema"]["anyOf"]
+        assert schema["responses"]["200"]["content"]["application/json"]["schema"]["$ref"].endswith(
+            "CapabilityCatalog"
+        )
         app.dependency_overrides[auth.get_current_user] = lambda: {"id": "stranger", "role": "operator"}
-        assert client.get("/api/v2/capabilities", params={"project_id": p["id"]}).status_code == 403
+        assert client.get("/api/v2/capabilities").json() == shared
+        assert client.get("/api/v2/capabilities/usage", params={"project_id": p["id"]}).status_code == 403
 
 
 def test_preflight_no_side_effects_matching_and_idempotent_replay(db, monkeypatch):

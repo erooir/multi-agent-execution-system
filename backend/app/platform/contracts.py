@@ -257,7 +257,7 @@ class TableAggregate(Contract):
 
 
 class HttpToolInput(Contract):
-    project_id: str
+    project_id: str = "system"
     name: str = Field(min_length=1, max_length=100)
     description: str = Field(min_length=1, max_length=2000)
     url: str = Field(min_length=1, max_length=1000)
@@ -269,7 +269,7 @@ class HttpToolInput(Contract):
 
 
 class McpServerInput(Contract):
-    project_id: str
+    project_id: str = "system"
     name: str = Field(min_length=1, max_length=100)
     description: str = Field(default="", max_length=2000)
     transport: Literal["stdio", "streamable_http"]
@@ -279,7 +279,7 @@ class McpServerInput(Contract):
 
 
 class NativeToolkitInput(Contract):
-    project_id: str
+    project_id: str = "system"
     name: str = Field(min_length=1, max_length=100)
     description: str = Field(default="", max_length=2000)
     provider: Literal["calculator", "duckduckgo"]
@@ -371,7 +371,7 @@ class ManagementProfile(Contract):
 
 class AgentInput(Contract):
     management_profile: ManagementProfile | None = None
-    project_id: str
+    project_id: str = "system"
     name: str = Field(min_length=1, max_length=100)
     description: str = Field(default="", max_length=2000)
     purpose: Literal["general", "specialized"] = "general"
@@ -400,7 +400,7 @@ class WorkflowNode(Contract):
 
 
 class WorkflowInput(Contract):
-    project_id: str
+    project_id: str = "system"
     name: str = Field(min_length=1, max_length=100)
     description: str = Field(default="", max_length=2000)
     task_type: TaskType
@@ -464,22 +464,6 @@ class TaskInput(Contract):
         if self.task_type != "case_analysis" and self.case_scope != "reference":
             raise ValueError("只有用例分析任务可以选择样本范围")
         return self
-
-
-class CaseDemoDraft(Contract):
-    name: str
-    goal: str
-    input_refs: list[str]
-    max_cost_cny: float
-    max_revisions: int
-    deadline_seconds: int
-    quality: Quality
-
-
-class CaseDemoSample(Contract):
-    available: bool
-    verified_task_id: str | None
-    request: CaseDemoDraft | None
 
 
 class MetricsWindow(Contract):

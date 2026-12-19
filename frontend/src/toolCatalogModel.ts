@@ -34,7 +34,6 @@ export type CatalogKind = "tools" | "skills";
 
 export function eligibleAgents(
   agents: Item[],
-  projectId: string,
   spec: Item,
   kind: CatalogKind,
 ): Item[] {
@@ -42,7 +41,6 @@ export function eligibleAgents(
   const refs = kind === "tools" ? "tool_refs" : "skill_refs";
   return agents.filter((agent) => {
     if (
-      agent.project_id !== projectId ||
       agent.status !== "published" ||
       !agent.current_version ||
       !spec.checksum
@@ -77,4 +75,59 @@ export function catalogMatches(item: Item, query: string, group?: string) {
     .join(" ")
     .toLowerCase();
   return words.every((word) => text.includes(word));
+}
+
+export const maxToolRefs = 48;
+export const maxSkillRefs = 12;
+
+// Match the exact published version, including tool aliases set when a skill was published.
+export function agentGrants(form: Item, catalog: Item) {
+  const tools: Item[] = catalog.tools;
+  const skills: Item[] = catalog.skills;
+  const stale: {
+    key: "skill_refs" | "tool_refs";
+    ref: Item;
+    name: string;
+    replacement?: Item;
+  }[] = [];
+  const selected = new Set<string>();
+  const missing = new Set<string>();
+  const add = new Map<string, Item>();
+  for (const ref of form.tool_refs) {
+    const tool = tools.find((t) => t.id === ref.tool_id);
+    if (!tool || String(tool.version) !== String(ref.version)) {
+      stale.push({
+        key: "tool_refs",
+        ref,
+        name: tool?.label || ref.tool_id,
+        replacement: tool && { tool_id: tool.id, version: tool.version },
+      });
+      continue;
+    }
+    selected.add(tool.id);
+    selected.add(tool.name);
+  }
+  for (const ref of form.skill_refs) {
+    const skill = skills.find((s) => s.id === ref.skill_id);
+    if (!skill || String(skill.version) !== String(ref.version)) {
+      stale.push({
+        key: "skill_refs",
+        ref,
+        name: skill?.name || ref.skill_id,
+        replacement: skill && {
+          skill_id: skill.id,
+          version: String(skill.version),
+        },
+      });
+      continue;
+    }
+    for (const alias of skill.required_tools || []) {
+      const name = skill.tool_bindings?.[alias] || alias;
+      if (selected.has(name)) continue;
+      const tool = tools.find((t) => t.id === name || t.name === name);
+      if (tool) add.set(tool.id, tool);
+      missing.add(tool?.label || name);
+    }
+  }
+  return { stale, missing: [...missing], required: [...add.values()] };
 }

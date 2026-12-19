@@ -12,15 +12,77 @@ from pathlib import Path
 
 from backend.app.casework.geo_common import day
 from backend.app.casework.reference_batches import ROOT, digest, read_entries, registry_path, signed_entry
-from scripts.verify_case_batch import sources
+from backend.app.config import DATA_DIR
+
+# Check the original manifests when maintaining archived reference batches.
+MIME = {
+    ".pdf": "application/pdf",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".csv": "text/csv",
+}
+# Only map explicitly supplied originals. Context PDFs are never converted into invented raster observations.
+CASES = {
+    "B01": ("B01_*.pdf",),
+    "B05": ("B05_*.pdf",),
+    "B06": ("B06_*Protocol*.pdf", "B06_*Measures*.pdf"),
+    "T01": ("T01_*.pdf",),
+    "T05": ("ICAO_*.pdf",),
+    "G03": ("G03_*.xlsx",),
+    "G04": ("EFAS_*.pdf",),
+    "G05": ("G05_*.pdf",),
+    "G06": ("G06_*.pdf",),
+    "G07": ("G07_*.csv",),
+}
+
+
+def sources(directory):
+    directory = directory.resolve(strict=True)
+    source_manifest = directory / "download_manifest.json"
+    if source_manifest.is_symlink() or source_manifest.resolve().parent != directory:
+        raise ValueError("Manifest escaped the supplied material directory")
+    metadata = json.loads(source_manifest.read_text(encoding="utf-8-sig"))
+    rows = {}
+    for item in metadata:
+        name = item["name"]
+        if Path(name).name != name or name in rows or Path(name).suffix.lower() not in MIME:
+            raise ValueError("Duplicate or unsafe source manifest entry")
+        path = (directory / name).resolve(strict=True)
+        if path.parent != directory or (directory / name).is_symlink() or not path.is_file():
+            raise ValueError("Source escaped the prescribed local directory")
+        raw = path.read_bytes()
+        if (
+            len(raw) != item["bytes"]
+            or len(raw) > 10_000_000
+            or hashlib.sha256(raw).hexdigest() != item["sha256"]
+        ):
+            raise ValueError(f"Original byte count or SHA disagrees with supplied manifest: {name}")
+        # Retain the source attribution as metadata; never request it over the network.
+        origin = str(item.get("url", "") or "")
+        if len(origin) > 850 or any(c < " " for c in origin):
+            raise ValueError("Invalid provenance in manifest")
+        rows[name] = (path, item["sha256"], len(raw), origin)
+    mapping = {}
+    for case, patterns in CASES.items():
+        mapped = []
+        for pattern in patterns:
+            files = [name for name, (path, _, _, _) in rows.items() if path.match(pattern)]
+            if len(files) != 1:
+                raise ValueError(f"{case} does not have exactly one matching original for {pattern}")
+            mapped.append(files[0])
+        mapping[case] = mapped
+    flat = [name for files in mapping.values() for name in files]
+    if len(flat) != 11 or set(flat) != set(rows) or len(set(flat)) != len(flat):
+        raise ValueError("Expected 11 distinct manifest-backed originals across 10 tasks")
+    return rows, mapping
 
 
 def _allowed_directory(value):
     if any(p.is_symlink() or p.is_junction() for p in (value, *value.parents)):
         raise ValueError("可信清单输入输出目录不能为符号链接或目录联接")
     path = value.resolve()
-    uploads = (ROOT / ".local/platform-assets").resolve()
-    if path.is_relative_to(uploads):
+    if any(
+        path.is_relative_to((local / "platform-assets").resolve()) for local in (DATA_DIR, ROOT / ".local")
+    ):
         raise ValueError("不能把平台上传资产目录用作管理员的可信来源或注册表")
     return path
 

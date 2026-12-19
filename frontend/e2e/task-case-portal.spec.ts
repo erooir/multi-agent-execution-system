@@ -8,6 +8,7 @@ const initial = (overrides: Record<string, unknown> = {}) => ({
   title: "合成资料核查",
   goal: "核查合成月度统计并交付表格",
   status: "awaiting_data",
+  can_add_materials: true,
   requirements: [
     {
       id: "monthly-data",
@@ -489,14 +490,13 @@ test("任务从创建、上游接入到自动执行，展示真实契约中的�
     .getByLabel("任务目标", { exact: true })
     .fill("核查合成月度统计并交付表格");
   await page.getByRole("button", { name: "创建任务", exact: true }).click();
-  await expect(
-    page.getByRole("heading", { name: "资料接入与检索" }),
-  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "任务资料" })).toBeVisible();
   await expect(
     page.getByText("需要完整月份、数值、单位与来源。", { exact: true }),
   ).toBeVisible();
   expect(contract.posted.some((p) => p.path.endsWith("/start"))).toBeFalsy();
-  await expect(page.locator("input[type=file]")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "添加文件" })).toBeVisible();
+  await expect(page).toHaveURL(/task_case=case-synthetic/);
   contract.deliverUpstream();
   await page.reload();
   await expect(page.getByRole("heading", { name: "交付结果" })).toBeVisible();
@@ -524,12 +524,12 @@ test("任务从创建、上游接入到自动执行，展示真实契约中的�
   const inputRecord = page.locator(".taskcase-input-record");
   await expect(inputRecord).not.toHaveAttribute("open", "");
   await expect(
-    page.getByRole("heading", { name: "资料接入与检索", exact: true }),
+    page.getByRole("heading", { name: "任务资料", exact: true }),
   ).toBeHidden();
   await inputRecord.locator(":scope > summary").click();
   await expect(
     inputRecord.getByRole("heading", {
-      name: "资料接入与检索",
+      name: "任务资料",
       exact: true,
     }),
   ).toBeVisible();
@@ -590,12 +590,10 @@ test("异步资料需求分析完成后由服务自动续跑，浏览器只轮�
   await page
     .getByLabel("任务目标", { exact: true })
     .fill("解释平均值与中位数的区别，不需要数据例子");
+  await page.getByLabel(/允许模型处理任务说明/).check();
   await page
-    .getByLabel(
-      "允许平台通过统一网关，使用云模型处理本任务说明及我明确授权的公开资料。",
-    )
-    .check();
-  await page.getByRole("button", { name: "创建任务", exact: true }).click();
+    .getByRole("button", { name: "创建并开始分析", exact: true })
+    .click();
   await expect(page.locator(".taskcase-overview .taskcase-status")).toHaveText(
     "正在分析资料需求",
   );
@@ -615,24 +613,15 @@ test("异步资料需求分析完成后由服务自动续跑，浏览器只轮�
 test("无需参考数据的任务授权后直接执行，不要求上传空资料", async ({ page }) => {
   const contract = await install(page, { noData: true });
   await page.goto("/");
-  await page.getByText("执行设置", { exact: true }).click();
-  const mode = page.getByRole("combobox", { name: "处理方式" });
-  await expect(mode).toHaveValue("cloud");
-  await mode.selectOption({ label: "本地演练" });
-  await expect(mode).toHaveValue("local");
-  await expect(
-    page.getByRole("checkbox", { name: /允许平台通过统一网关/ }),
-  ).toHaveCount(0);
-  await mode.selectOption({ label: "模型调用" });
+  await expect(page.getByRole("combobox", { name: "处理方式" })).toHaveCount(0);
+  await expect(page.getByLabel(/允许模型处理任务说明/)).not.toBeChecked();
   await page
     .getByLabel("任务目标", { exact: true })
     .fill("用通俗语言解释中位数和平均数的区别");
+  await page.getByLabel(/允许模型处理任务说明/).check();
   await page
-    .getByLabel(
-      "允许平台通过统一网关，使用云模型处理本任务说明及我明确授权的公开资料。",
-    )
-    .check();
-  await page.getByRole("button", { name: "创建任务", exact: true }).click();
+    .getByRole("button", { name: "创建并开始分析", exact: true })
+    .click();
   await expect(page.getByRole("heading", { name: "交付结果" })).toBeVisible();
   expect(contract.posted.map((p) => p.path)).toEqual([
     "/api/v2/task-cases",
@@ -657,12 +646,10 @@ test("被拒绝的计划保持未执行，显示具体纠正和依赖补齐但�
   await page
     .getByLabel("任务目标", { exact: true })
     .fill("说明合成统计分析方法");
+  await page.getByLabel(/允许模型处理任务说明/).check();
   await page
-    .getByLabel(
-      "允许平台通过统一网关，使用云模型处理本任务说明及我明确授权的公开资料。",
-    )
-    .check();
-  await page.getByRole("button", { name: "创建任务", exact: true }).click();
+    .getByRole("button", { name: "创建并开始分析", exact: true })
+    .click();
   await expect(page.getByRole("heading", { name: "交付结果" })).toBeVisible();
   await page.getByText("规划、执行与审核记录", { exact: true }).click();
   const rejected = page
@@ -724,11 +711,9 @@ test("云任务不会将本地资料误当作已授权公开输入，移动端�
     .getByLabel("任务目标", { exact: true })
     .fill("分析已登记资料并说明证据来源");
   await page.getByRole("button", { name: "创建任务", exact: true }).click();
-  await expect(
-    page.getByRole("heading", { name: "资料接入与检索" }),
-  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "任务资料" })).toBeVisible();
   await expect(page.getByLabel("仅本地资料")).toHaveCount(0);
-  await expect(page.locator("input[type=file]")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "添加文件" })).toBeVisible();
   expect(contract.posted).toHaveLength(1);
   expect(
     await page.evaluate(
@@ -744,16 +729,16 @@ for (const status of ["failed", "partial", "cancelled"] as const) {
     const contract = await install(page, { existingStatus: status });
     await page.goto("/?project=project-synthetic&task_case=case-synthetic");
     await expect(
-      page.getByRole("heading", { name: "资料接入与检索", exact: true }),
+      page.getByRole("heading", { name: "任务资料", exact: true }),
     ).toBeVisible();
     await expect(
-      page.getByText(/上游系统可以按缺口提交新的依据/),
+      page.getByText(/补充资料后，可以在本任务中继续/),
     ).toBeVisible();
     if (status === "partial")
       await expect(
         page.getByText("上一轮部分交付，仍缺一月。", { exact: true }),
       ).toBeVisible();
-    await expect(page.locator("input[type=file]")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "添加文件" })).toBeVisible();
     expect(contract.posted).toHaveLength(0);
     await expect(page.getByLabel("上传任务资料", { exact: true })).toHaveCount(
       0,
@@ -763,11 +748,11 @@ for (const status of ["failed", "partial", "cancelled"] as const) {
 
 test("成功任务保持冻结只读，不能从前端重新提交资料", async ({ page }) => {
   const contract = await install(page, { existingStatus: "succeeded" });
-  await page.goto("/");
+  await page.goto("/?project=project-synthetic&task_case=case-synthetic");
   await expect(page.locator(".taskcase-overview .taskcase-status")).toHaveText(
     "已完成",
   );
-  await expect(page.getByLabel("上传任务资料", { exact: true })).toHaveCount(0);
+  await expect(page.locator("input[type=file]")).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: /继续此任务|沿用已提交资料继续/ }),
   ).toHaveCount(0);
@@ -783,6 +768,7 @@ test("上游补齐部分交付的资料后由平台续跑，浏览器只观察�
     .getByLabel("任务目标", { exact: true })
     .fill("分析合成月度资料并核验完整覆盖");
   await page.getByRole("button", { name: "创建任务", exact: true }).click();
+  await expect(page).toHaveURL(/task_case=case-synthetic/);
   contract.deliverUpstream();
   await page.reload();
   await expect(page.locator(".taskcase-overview .taskcase-status")).toHaveText(
@@ -790,7 +776,7 @@ test("上游补齐部分交付的资料后由平台续跑，浏览器只观察�
   );
   await expect(page.locator(".taskcase-input-record")).toHaveCount(0);
   await expect(
-    page.getByRole("heading", { name: "资料接入与检索", exact: true }),
+    page.getByRole("heading", { name: "任务资料", exact: true }),
   ).toBeVisible();
   await expect(
     page.getByRole("heading", { name: "部分交付文件", exact: true }),
@@ -805,6 +791,7 @@ test("上游补齐部分交付的资料后由平台续跑，浏览器只观察�
       .locator(".taskcase-result")
       .getByRole("link", { name: "下载 summary.json", exact: true }),
   ).toBeVisible();
+  await expect(page).toHaveURL(/task_case=case-synthetic/);
   contract.deliverUpstream();
   await page.reload();
   await expect(page.locator(".taskcase-overview .taskcase-status")).toHaveText(
@@ -828,12 +815,10 @@ for (const width of [920, 390]) {
     await page
       .getByLabel("任务目标", { exact: true })
       .fill("展示合成月度交付表用于界面布局验证");
+    await page.getByLabel(/允许模型处理任务说明/).check();
     await page
-      .getByLabel(
-        "允许平台通过统一网关，使用云模型处理本任务说明及我明确授权的公开资料。",
-      )
-      .check();
-    await page.getByRole("button", { name: "创建任务", exact: true }).click();
+      .getByRole("button", { name: "创建并开始分析", exact: true })
+      .click();
     await expect(
       page.getByRole("heading", { name: "交付结果", exact: true }),
     ).toBeVisible();
@@ -888,12 +873,10 @@ test("引用边界修复仅显示位置校正，不能替代未通过的业务�
   await page
     .getByLabel("任务目标", { exact: true })
     .fill("验证合成引用校正记录与业务审核的区分");
+  await page.getByLabel(/允许模型处理任务说明/).check();
   await page
-    .getByLabel(
-      "允许平台通过统一网关，使用云模型处理本任务说明及我明确授权的公开资料。",
-    )
-    .check();
-  await page.getByRole("button", { name: "创建任务", exact: true }).click();
+    .getByRole("button", { name: "创建并开始分析", exact: true })
+    .click();
   await expect(
     page.getByRole("heading", { name: "交付结果", exact: true }),
   ).toBeVisible();

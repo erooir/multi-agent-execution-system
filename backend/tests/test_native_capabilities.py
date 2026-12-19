@@ -56,10 +56,10 @@ def _session(repository, definition, tool_ref):
 
 
 def test_external_skill_uses_native_loader_and_read_only_skills(repository, tmp_path):
-    definition = capability_service.import_skill(skill_zip(), "p", _user(), repository)
+    definition = capability_service.import_skill(skill_zip(), _user(), repository)
     assert definition["upstream_version"] == "1.2.0"
     capability_service.publish(definition["id"], _user(), repository, {"list_sources": "data.list_sources"})
-    available = catalog("p", repository)
+    available = catalog(repository)
     spec = next(item for item in available["skills"] if item["id"] == definition["id"])
     skills = load_native_skills([spec], tmp_path)
     assert isinstance(skills, Skills)

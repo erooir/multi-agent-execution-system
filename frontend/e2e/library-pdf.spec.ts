@@ -7,7 +7,11 @@ async function mockLibrary(page: Page) {
     name: "合成资料项目",
     members: [user.id],
   };
-  const otherProject = { ...project, id: "other-project", name: "另一个合成项目" };
+  const otherProject = {
+    ...project,
+    id: "other-project",
+    name: "另一个合成项目",
+  };
   const pdf = await page.pdf();
   const original = "/api/v2/data-assets/fixture-pdf/original";
   const preview = original + "?disposition=inline";
@@ -41,14 +45,17 @@ async function mockLibrary(page: Page) {
       return route.fulfill({ status: 401, json: { detail: "请登录" } });
     if (url.pathname === "/api/auth/me") return route.fulfill({ json: user });
     const projectId = url.searchParams.get("project_id") ?? project.id;
-    const activeProject = [project, otherProject].find((item) => item.id === projectId);
+    const activeProject = [project, otherProject].find(
+      (item) => item.id === projectId,
+    );
     if (url.pathname === "/api/v2/bootstrap" && activeProject) {
       return route.fulfill({
         json: {
           user,
           projects: [project, otherProject],
           current_project_id: activeProject.id,
-          data_assets: activeProject.id === project.id ? [asset, supplement] : [],
+          data_assets:
+            activeProject.id === project.id ? [asset, supplement] : [],
           tasks: [],
           agents: [],
           workflows: [],
@@ -85,9 +92,17 @@ async function signIn(page: Page, username: string) {
 
 async function expectWorkdeskOverview(page: Page) {
   const main = page.getByRole("main");
-  await expect(main.getByRole("heading", { name: "工作台", exact: true })).toBeVisible();
-  const topbar = page.getByRole("banner");
-  await expect(topbar.getByRole("button", { name: "工作台", exact: true })).toHaveClass(/is-active/);
+  await expect(
+    main.getByRole("heading", { name: "工作台", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page
+      .getByRole("navigation", { name: "主导航" })
+      .getByRole("button", { name: "工作台·任务中心" }),
+  ).toHaveAttribute("aria-current", "page");
+  await expect(
+    page.getByRole("banner").getByRole("button", { name: "概览", exact: true }),
+  ).toBeVisible();
 }
 
 test("直接打开管理入口登录后进入工作台总览", async ({ page }) => {
@@ -95,11 +110,16 @@ test("直接打开管理入口登录后进入工作台总览", async ({ page }) 
   await page.goto("/manage");
   await signIn(page, user.username);
   await expectWorkdeskOverview(page);
-  await expect(page.getByRole("button", { name: new RegExp(project.name) })).toHaveAttribute("aria-current", "true");
+  await expect(
+    page.getByRole("button", { name: new RegExp(project.name) }),
+  ).toHaveAttribute("aria-current", "true");
 });
 
-test("知识库 PDF 深链登录后打开原件，可切换资料范围，刷新回到当前项目工作台", async ({ page }) => {
-  const { user, project, otherProject, asset, supplement, original, preview } = await mockLibrary(page);
+test("知识库 PDF 深链登录后打开原件，可切换资料范围，刷新保留切换后的页面与空间", async ({
+  page,
+}) => {
+  const { user, project, otherProject, asset, supplement, original, preview } =
+    await mockLibrary(page);
   await page.goto(
     `/manage?view=library&tab=data&project=${project.id}&asset=${asset.id}`,
   );
@@ -131,23 +151,32 @@ test("知识库 PDF 深链登录后打开原件，可切换资料范围，刷新
   const nav = page.getByRole("navigation", { name: "主导航" });
   const topbar = page.getByRole("banner");
   await nav.getByRole("button", { name: "智能体·技能·连接器" }).click();
-  await expect(topbar.getByRole("button", { name: "智能体", exact: true })).toBeVisible();
-  const currentProject = page.getByRole("button", { name: new RegExp(otherProject.name) });
+  await expect(
+    topbar.getByRole("button", { name: "智能体", exact: true }),
+  ).toBeVisible();
+  const currentProject = page.getByRole("button", {
+    name: new RegExp(otherProject.name),
+  });
   const projectLoaded = page.waitForResponse((response) => {
     const url = new URL(response.url());
-    return url.pathname === "/api/v2/bootstrap"
-      && url.searchParams.get("project_id") === otherProject.id && response.ok();
+    return (
+      url.pathname === "/api/v2/bootstrap" &&
+      url.searchParams.get("project_id") === otherProject.id &&
+      response.ok()
+    );
   });
   await currentProject.click();
   await projectLoaded;
   await expect(currentProject).toHaveAttribute("aria-current", "true");
 
   await page.reload();
-  await expectWorkdeskOverview(page);
+  await expect(
+    topbar.getByRole("button", { name: "智能体", exact: true }),
+  ).toBeVisible();
   await expect(currentProject).toHaveAttribute("aria-current", "true");
   await expect(detail).toHaveCount(0);
   const params = new URL(page.url()).searchParams;
-  expect(params.get("view") ?? "workdesk").toBe("workdesk");
-  expect(params.get("tab") ?? "overview").toBe("overview");
+  expect(params.get("view")).toBe("hub");
+  expect(params.get("tab") ?? "expert").toBe("expert");
   expect(params.has("asset")).toBe(false);
 });

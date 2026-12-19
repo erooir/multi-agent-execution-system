@@ -3,7 +3,7 @@
 import os
 from datetime import UTC, datetime
 
-from ..casework import intake_plan, team
+from ..casework import editions, intake_plan
 from . import edition_intake, public_evidence, question_answers
 from . import service as s
 from .db import TERMINAL
@@ -52,9 +52,10 @@ def submit(body, user, repository):
             if old:
                 return _view(tx, old, user)
             project = tx.get("projects", body.project_id)
+            published = editions.profiles(tx)
             plan = (
-                _edition_plan(tx, project, body.question)
-                if project.get("scenario_edition")
+                _edition_plan(tx, project, body.question, published)
+                if published or tx.get("audits", s.library.MIGRATION)
                 else intake_plan.plan_question(
                     body.question, body.project_id, _project_assets(tx, body.project_id)
                 )
@@ -93,11 +94,11 @@ def submit(body, user, repository):
                 else:
                     code = plan["case_id"]
                     edition = plan.get("edition", False)
-                    if edition:
-                        if os.environ.get("HANGZHI_QUESTION_PUBLIC_EGRESS", "false").lower() != "true":
-                            s.fail("data_egress_blocked", "系统未开启公开资料自动云端解读。", 403)
-                    else:
-                        team.install(body.project_id, worker, tx, case_id=code, upgrade=True)
+                    if (
+                        edition
+                        and os.environ.get("HANGZHI_QUESTION_PUBLIC_EGRESS", "false").lower() != "true"
+                    ):
+                        s.fail("data_egress_blocked", "系统未开启公开资料自动云端解读。", 403)
                     task = s.create_task(
                         {
                             "project_id": body.project_id,
@@ -135,7 +136,7 @@ def submit(body, user, repository):
     except s.DomainError as exc:
         if exc.code not in FAILURES or exc.code == "permission_denied":
             raise
-        # Roll back any partial team installation before persisting the honest terminal outcome.
+        # Record the failed request only after the task transaction has rolled back.
         with repository.transaction() as tx:
             qid, old = _existing(tx, body, user)
             if not old:
@@ -160,8 +161,8 @@ def _project_assets(tx, project_id):
     return [a for a in tx.list("data_assets", project_id) if not a.get("task_case_id")]
 
 
-def _edition_plan(tx, project, question):
-    case = edition_intake.match(project, question)
+def _edition_plan(tx, project, question, published):
+    case = edition_intake.match(project, question, published)
     if case:
         return {
             "status": "ready",

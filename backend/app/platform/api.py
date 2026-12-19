@@ -5,11 +5,10 @@ from __future__ import annotations
 import asyncio
 import importlib.metadata
 import json
-import mimetypes
 import os
+import sqlite3
 from copy import deepcopy
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Literal
 from urllib.parse import quote
 
@@ -21,7 +20,9 @@ from starlette.background import BackgroundTask
 from .. import auth
 from ..model_gateway import HARD_CAP, model_gateway
 from . import contracts as c
+from . import library, library_transfer
 from . import service as s
+from .asset_originals import file_fields, upload_limit
 from .db import TERMINAL, now, repo, tables
 from .expert_design import (
     ConfirmInterview,
@@ -133,9 +134,7 @@ def workers_view(user=None, task_ids=None):
 def budget_view():
     try:
         return {**model_gateway.budget(), "available": True}
-    except RuntimeError as exc:
-        if "ledger_missing" not in str(exc) and "ledger_invalid" not in str(exc):
-            raise
+    except (RuntimeError, ValueError, OSError, sqlite3.Error):
         return {
             "available": False,
             "error": "ledger_missing_or_invalid",
@@ -145,7 +144,7 @@ def budget_view():
             "reserved_cny": None,
             "remaining_cny": None,
             "request_count": None,
-            "pricing_note": "历史账本缺失；付费调用关闭，请从完整备份恢复，禁止新建账本替代历史。",
+            "pricing_note": "无法读取费用记录，暂时不能使用付费模型。请检查目录权限或恢复原账本，其他功能仍可用。",
         }
 
 
@@ -191,9 +190,7 @@ def derived_view(kind, record):
     else:
         return record
     blocked = s.unavailable_sources(source_ids, record["project_id"], repo)
-    if kind == "memories" and (
-        record.get("status") != "active" or s.timestamp(record["expires_at"]) <= datetime.now(UTC)
-    ):
+    if kind == "memories" and (record.get("status") != "active" or s.expired(record)):
         blocked = blocked or source_ids or ["memory_unavailable"]
     output = s.redact_derived(record, blocked)
     if kind == "improvements" and not blocked:
@@ -214,7 +211,12 @@ def visible_records(kind, user):
 
 
 @router.get("/bootstrap")
-def bootstrap(user: dict = read, scope: Literal["all", "current"] = "all", project_id: str | None = None):
+def bootstrap(
+    user: dict = read,
+    scope: Literal["all", "current"] = "all",
+    project_id: str | None = None,
+    include_library: bool = True,
+):
     """The workbench asks for one project's collections; existing unscoped callers retain the all-project view."""
     scoped = scope == "current" or project_id is not None
     if project_id:
@@ -227,9 +229,10 @@ def bootstrap(user: dict = read, scope: Literal["all", "current"] = "all", proje
     selected = project_id or (projects[0]["id"] if projects else None)
     if scoped:
         result["current_project_id"] = selected
+    if include_library:
+        for kind in ("agents", "workflows"):
+            result[kind] = [library.summary(row, user) for row in library.records(repo, kind, user)]
     for kind in (
-        "agents",
-        "workflows",
         "tasks",
         "data_assets",
         "schedules",
@@ -238,18 +241,10 @@ def bootstrap(user: dict = read, scope: Literal["all", "current"] = "all", proje
         "memories",
         "evaluations",
     ):
-        if scoped and kind == "data_assets":
-            result[kind] = s.project_asset_summaries(selected, repo) if selected else []
+        if scoped and kind in {"tasks", "data_assets"}:
+            result[kind] = s.project_summaries(kind, selected, repo) if selected else []
         elif scoped:
-            result[kind] = (
-                [
-                    derived_view(kind, row)
-                    for row in repo.list(kind, selected)
-                    if kind != "tasks" or not row.get("deleted_at")
-                ]
-                if selected
-                else []
-            )
+            result[kind] = [derived_view(kind, row) for row in repo.list(kind, selected)] if selected else []
         else:
             result[kind] = visible_records(kind, user)
     if not scoped:
@@ -258,9 +253,10 @@ def bootstrap(user: dict = read, scope: Literal["all", "current"] = "all", proje
     workers = workers_view(user, {t["id"] for t in tasks} if scoped or user["role"] != "admin" else None)
     terminal = [t for t in tasks if t["status"] in TERMINAL]
     succeeded = sum(t["status"] == "succeeded" for t in terminal)
+    budget_info = budget_view()
     result.update(
         capabilities=s.CAPABILITIES,
-        budget=budget_view(),
+        budget=budget_info,
         workers=workers,
         stats={
             "task_count": len(tasks),
@@ -281,6 +277,7 @@ def bootstrap(user: dict = read, scope: Literal["all", "current"] = "all", proje
             "worker_online": any(w["health"] == "online" for w in workers),
             "offline": os.environ.get("HANGZHI_OFFLINE", "false").lower() == "true",
             **model_gateway.config_status(),
+            "budget_limit_cny": budget_info["limit_cny"],
         },
     )
     if user["role"] == "admin":
@@ -294,122 +291,28 @@ def projects(user: dict = read):
 
 
 @router.get("/casework/catalog")
-def case_catalog(project_id: str, user: dict = read):
-    from ..casework.executors.registry import catalog_binding_batch
-
-    project = s.project_access(project_id, user)
-    with catalog_binding_batch():
-        return _project_case_catalog(project)
-
-
-@router.get("/casework/{case_id}/demo-sample", response_model=c.CaseDemoSample)
-def case_demo_sample(case_id: str, project_id: str, user: dict = read) -> dict:
-    from ..casework.team import catalog
-
-    if s.project_access(project_id, user).get("scenario_edition"):
-        return {"available": False, "verified_task_id": None, "request": None}
-    if case_id not in catalog():
-        s.fail("unsupported_case", "用例不存在", 404)
-    return s.case_demo_sample(project_id, case_id, user, repo)
-
-
-def _project_case_catalog(project):
+def case_catalog(project_id: str | None = None, user: dict = read):
     from ..casework.editions import directory
-    from ..casework.executors.registry import validate_binding
-    from ..casework.roles import contract
-    from ..casework.team import STAGES, assigned_workflow, catalog, role_id
-    from .tool_registry import catalog as tool_catalog
 
-    project_id = project["id"]
-    published = directory(project, repo)
-    if published is not None:
-        return published
-    profiles = catalog()
-    workflow_ids = {code: assigned_workflow(project_id, code) for code in profiles}
-    flows = repo.project_records_by_id("workflows", project_id, workflow_ids.values())
-    pinned_ids = {
-        wid: f"{wid}:{flow['current_version']}"
-        for wid, flow in flows.items()
-        if flow.get("status") == "published"
-    }
-    pins = repo.project_records_by_id("workflow_versions", project_id, pinned_ids.values())
-    nodes = [node for pin in pins.values() for node in pin["nodes"]]
-    agents = repo.project_records_by_id(
-        "agents", project_id, (n["agent_id"] for n in nodes if n.get("agent_id"))
-    )
-    versions = repo.project_records_by_id(
-        "agent_versions",
-        project_id,
-        (
-            f"{n['agent_id']}:{n['agent_version']}"
-            for n in nodes
-            if n.get("agent_id") and n.get("agent_version")
-        ),
-    )
-    tool_specs = {v["id"]: v for v in tool_catalog(include_readiness=False)["tools"]}
-    items = []
-    for code, profile in sorted(profiles.items()):
-        wid = workflow_ids[code]
-        flow = flows.get(wid, {})
-        roles = {stage: contract(stage, code) for stage in ("prepare", "analyze", "review")}
-        pinned = pins.get(pinned_ids.get(wid))
-        current = bool(pinned) and [n["id"] for n in pinned["nodes"]] == list(STAGES)
-        if current:
-            for n in pinned["nodes"]:
-                role = roles[n["id"]]
-                asset = versions.get(f"{n['agent_id']}:{n['agent_version']}", {})
-                specs = [tool_specs.get(key) for key in role["grants"]]
-                if (
-                    n["agent_id"] != role_id(project_id, n["id"], code)
-                    or agents.get(n["agent_id"], {}).get("status") != "published"
-                    or asset.get("role_contract") != role
-                    or not all(specs)
-                    or asset.get("runtime_bindings", {}).get("tools") != specs
-                    or asset.get("tool_refs")
-                    != [{"tool_id": s["id"], "version": s["version"]} for s in specs]
-                ):
-                    current = False
-                    break
-                try:
-                    validate_binding(asset)
-                except ValueError:
-                    current = False
-                    break
-        items.append(
-            {
-                "id": code,
-                **profile,
-                "workflow_id": wid,
-                "installed": flow.get("status") == "published",
-                "roles": roles,
-                "role_contract": roles["analyze"],
-                "project_tools_current": current,
-            }
-        )
-    return items
-
-
-@router.post("/casework/install")
-def install_cases(project_id: str, user: dict = edit):
-    from ..casework.team import install
-
-    if s.project_access(project_id, user, True).get("scenario_edition"):
-        return {"created": [], "updated": []}
-    return install(project_id, user, repo)
+    project = s.project_access(project_id, user) if project_id else {}
+    return directory(project, repo)
 
 
 @router.post("/casework/upgrade")
-def upgrade_case_tools(project_id: str, case_id: str | None = None, user: dict = edit):
-    from ..casework.team import catalog, install
+def upgrade_case_tools(case_id: str | None = None, user: dict = admin):
+    from ..casework import editions
 
-    project = s.project_access(project_id, user, True)
-    if project.get("scenario_edition"):
-        from ..casework.editions import upgrade
+    return editions.upgrade(case_id, user, repo)
 
-        return upgrade(project_id, case_id, user, repo)
-    if case_id is not None and case_id not in catalog():
-        s.fail("case_not_found", "未找到指定用例", 404)
-    return install(project_id, user, repo, upgrade=True, case_id=case_id)
+
+@router.get("/system-assets/export", response_model=library_transfer.Package)
+def export_library(user: dict = admin):
+    return library_transfer.export(repo, user)
+
+
+@router.post("/system-assets/import")
+def import_library(body: library_transfer.Package, user: dict = admin):
+    return library_transfer.load(body, user, repo)
 
 
 @router.post("/casework/semantic-evidence", status_code=202)
@@ -458,28 +361,25 @@ def task_preflight(body: c.TaskInput, user: dict = edit):
     return s.create_task(management_inputs(body, user, repo), user, preflight=True)
 
 
-@router.get("/capabilities", response_model=c.CapabilityCatalog | list[dict])
-def capability_catalog(project_id: str | None = None, user: dict = read):
-    if project_id is None:
-        return s.CAPABILITIES
-    return s.capability_catalog(project_id, user, repo)
+@router.get("/capabilities", response_model=c.CapabilityCatalog)
+def capability_catalog(user: dict = read):
+    return s.capability_catalog(user, repo)
 
 
 @router.get("/capability-definitions")
-def capability_definitions(project_id: str, user: dict = read):
-    return s.capability_definitions(project_id, user, repo)
+def capability_definitions(user: dict = read):
+    return s.capability_definitions(user, repo)
 
 
 @router.post("/capability-definitions/skills/import", status_code=201)
 async def import_skill(
     file: UploadFile = File(...),  # noqa: B008
-    project_id: str = Form(...),
     user: dict = edit,
 ):
     package = await file.read(5_000_001)
     if len(package) > 5_000_000:
         s.fail("skill_package_too_large", "Skill ZIP 不能超过5MB", 413)
-    return s.capability_view(s.import_skill(package, project_id, user, repo))
+    return s.capability_view(s.import_skill(package, user, repo))
 
 
 @router.post("/capability-definitions/tools", status_code=201)
@@ -588,7 +488,6 @@ def agents(user: dict = read):
 
 @router.post("/expert-design/preview", response_model=c.AgentInput)
 def expert_preview(body: ExpertInterview, user: dict = edit):
-    s.project_access(body.project_id, user)
     return draft(body)
 
 
@@ -624,9 +523,13 @@ def agent_versions(agent_id: str, user: dict = read):
 
 
 @router.get("/agents/{agent_id}/instances")
-def instances(agent_id: str, user: dict = read):
+def instances(agent_id: str, user: dict = read, project_id: str | None = None):
     s.required("agents", agent_id, user)
-    return repo.list("instances", agent_id=agent_id)
+    if project_id:
+        s.project_access(project_id, user, repository=repo)
+        return repo.list("instances", project_id, agent_id=agent_id)
+    accessible = {p["id"] for p in projects(user)}
+    return [r for r in repo.list("instances", agent_id=agent_id) if r["project_id"] in accessible]
 
 
 @router.post("/agents/{agent_id}/{action}")
@@ -696,113 +599,15 @@ async def receive_project_file(
 ):
     s.project_access(project_id, user, True)
     filename = file.filename or "upload"
-    suffix = Path(filename).suffix.lower()
-    max_bytes = (
-        128_000_000
-        if suffix in {".mp3", ".mp4", ".wav", ".flac", ".mov", ".webm", ".m4a", ".ogg"}
-        else 10_000_000
-    )
-    content = await file.read(max_bytes + 1)
-    if not content or len(content) > max_bytes:
-        s.fail("input_too_large", f"文件不能为空或超过{max_bytes // 1_000_000}MB", 413)
-    allowed_suffixes = {
-        ".txt",
-        ".md",
-        ".csv",
-        ".json",
-        ".jsonl",
-        ".png",
-        ".jpg",
-        ".jpeg",
-        ".gif",
-        ".webp",
-        ".bmp",
-        ".tif",
-        ".tiff",
-        ".wav",
-        ".mp3",
-        ".flac",
-        ".ogg",
-        ".m4a",
-        ".mp4",
-        ".webm",
-        ".mov",
-        ".pdf",
-        ".docx",
-        ".xlsx",
-        ".geojson",
-        ".srt",
-        ".vtt",
-    }
-    if suffix not in allowed_suffixes:
-        s.fail(
-            "unsupported_format",
-            "文件格式未接入",
-            422,
-        )
-    media_type = mimetypes.guess_type(filename)[0] or (
-        "application/json" if suffix == ".jsonl" else "application/octet-stream"
-    )
-    media_type = {
-        ".csv": "text/csv",
-        ".jsonl": "application/x-ndjson",
-        ".geojson": "application/geo+json",
-        ".srt": "application/x-subrip",
-        ".vtt": "text/vtt",
-        ".pdf": "application/pdf",
-        ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    }.get(suffix, media_type)
-    inferred = (
-        "image"
-        if media_type.startswith("image/")
-        else "audio"
-        if media_type.startswith("audio/")
-        else "video"
-        if media_type.startswith("video/")
-        else "structured"
-        if suffix in {".csv", ".json", ".jsonl", ".xlsx", ".geojson"}
-        else "text"
-    )
-    if modality and modality != inferred:
-        s.fail("modality_mismatch", "文件类型与声明模态不一致", 422)
-    value = None
-    if inferred in ("text", "structured") and suffix not in {".pdf", ".docx", ".xlsx"}:
-        try:
-            if suffix == ".csv" and csv_encoding not in {"utf-8", "windows-1252"}:
-                s.fail("unsupported_format", "CSV编码仅支持UTF-8或显式声明的Windows-1252", 422)
-            encoding = "cp1252" if suffix == ".csv" and csv_encoding == "windows-1252" else "utf-8-sig"
-            value = content.decode(encoding)
-            if encoding == "cp1252":
-                media_type += ";charset=windows-1252"
-        except UnicodeDecodeError:
-            s.fail("unsupported_format", "文本文件目前仅接受 UTF-8 txt / md / JSON / CSV", 422)
-        if suffix in {".json", ".geojson"}:
-            try:
-                value = json.loads(value)
-            except ValueError:
-                s.fail("invalid_json", "JSON文件无法解析", 422)
-        if suffix == ".csv" and (len(content) > 1_900_000 or csv_encoding == "windows-1252"):
-            value = None  # Retain the hashed file, do not duplicate its entire text into every DB row.
-    if inferred == "image":
-        from io import BytesIO
-
-        from PIL import Image
-
-        try:
-            with Image.open(BytesIO(content)) as img:
-                if img.width * img.height > 25_000_000:
-                    s.fail("image_too_large", "图片像素总数不能超过2500万", 413)
-                img.verify()
-        except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
-            s.fail("invalid_media", "图片无法解码", 422)
+    content = await file.read(upload_limit(filename) + 1)
+    fields = file_fields(filename, content, csv_encoding=csv_encoding)
+    if modality and modality != fields["modality"]:
+        s.fail("modality_mismatch", "文件类型与所选资料类型不一致", 422)
     asset = s.create_asset(
         {
             "project_id": project_id,
             "name": name or filename[:150],
-            "modality": inferred,
-            "media_type": media_type,
-            "content": value,
+            **fields,
             "source_id": source_id,
             "source_version": source_version,
             "provenance": provenance,
@@ -827,9 +632,7 @@ def asset_content(asset_id: str, user: dict = read):
     s.usable_asset(asset)
     s.verify_frozen_asset(asset, asset)
     if asset.get("content_ref"):
-        path = Path(asset["content_ref"]).resolve()
-        if not path.is_relative_to(s.ASSET_DIR.resolve()):
-            s.fail("invalid_storage_ref", "非法存储引用", 403)
+        path = s.asset_file(asset)
         return FileResponse(path, media_type=asset["media_type"], filename=asset["name"])
     return {"content": asset["content"], "checksum": asset["checksum"]}
 
@@ -1152,6 +955,9 @@ def schedule_action(schedule_id: str, action: str, user: dict = edit):
         s.fail("invalid_action", "未知计划操作")
     record = s.required("schedules", schedule_id, user, True)
     record["status"] = "enabled" if action == "enable" else "disabled"
+    record.pop("retry_after", None)
+    if action == "enable":
+        record.pop("last_error", None)
     return repo.put("schedules", record)
 
 

@@ -561,3 +561,22 @@ def test_concurrent_administrators_cannot_disable_every_admin(identity_app):
         results = list(pool.map(disable, [(first, second), (second, first)]))
     assert sum(isinstance(result, dict) for result in results) == 1
     assert len([user for user in database.list("users") if user["role"] == "admin" and user["enabled"]]) == 1
+
+
+def test_catalog_publisher_uses_the_same_admin_session_as_api(identity_app, monkeypatch, tmp_path):
+    from scripts.publish_case_edition import session_admin
+
+    app, database = identity_app
+    with TestClient(app) as client:
+        result = client.post(
+            "/api/auth/login", json={"username": "admin", "password": "synthetic-admin-password"}
+        )
+        assert result.status_code == 200
+        assert session_admin(client)["role"] == "admin"
+        monkeypatch.setattr(auth, "store", Store(tmp_path / "other.sqlite3"))
+        with pytest.raises(ValueError, match="身份库"):
+            session_admin(client)
+        monkeypatch.setattr(auth, "store", database)
+        client.post("/api/auth/logout")
+        with pytest.raises(ValueError, match="身份库"):
+            session_admin(client)

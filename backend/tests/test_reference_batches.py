@@ -284,3 +284,53 @@ def test_b06_source_roles_remain_unambiguous(code, roles):
                 ],
             }
         )
+
+
+def test_model_reference_with_missing_batch_is_rejected_before_execution(db, tmp_path, monkeypatch):
+    monkeypatch.setenv("HANGZHI_REFERENCE_BATCHES_FILE", str(tmp_path / "unregistered.json"))
+    p = project(db)
+    a = asset(db, p)
+    request = task_body(
+        p,
+        a,
+        task_type="case_analysis",
+        case_id="T11",
+        mode="cloud",
+        case_scope="reference",
+        max_cost_cny=1,
+        allow_partial=True,
+    )
+    for preview in (True, False):
+        with pytest.raises(service.DomainError) as denied:
+            service.create_task(request, ADMIN, db, preflight=preview)
+        assert denied.value.code == "reference_inputs_unavailable" and "参考批次" in str(denied.value)
+    assert not db.list("tasks", p["id"])
+
+
+def test_registered_model_reference_preflight_requires_matching_sources(db, tmp_path, monkeypatch):
+    from backend.tests.test_case_domain_executors import _patch_provider
+
+    _patch_provider(monkeypatch, [])
+    path = tmp_path / "registry" / "reference-batches.json"
+    monkeypatch.setenv("HANGZHI_REFERENCE_BATCHES_FILE", str(path))
+    p = project(db)
+    team.install(p["id"], ADMIN, db)
+    records = {"records": samples("G07")}
+    source = asset(db, p, records, source_version="1")
+    other = asset(db, p, records, source_version="2")
+    install(path, [batch(p["id"], records)], False)
+    request = task_body(
+        p,
+        source,
+        task_type="case_analysis",
+        case_id="G07",
+        case_scope="reference",
+        mode="cloud",
+        max_cost_cny=1,
+        allow_partial=False,
+    )
+    assert service.create_task(request, ADMIN, db, preflight=True)["ready"]
+    with pytest.raises(service.DomainError) as changed:
+        service.create_task({**request, "input_refs": [other["id"]]}, ADMIN, db, preflight=True)
+    assert changed.value.code == "reference_inputs_unavailable"
+    assert not db.list("tasks", p["id"])

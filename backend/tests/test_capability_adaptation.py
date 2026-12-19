@@ -107,7 +107,7 @@ def test_multimodal_and_capability_contracts_keep_cloud_validation():
 @pytest.mark.parametrize(
     ("facade_name", "implementation_name", "args", "kwargs", "expected_args"),
     [
-        ("import_skill", "import_skill", (b"package", "p", ADMIN), {}, (b"package", "p", ADMIN, None)),
+        ("import_skill", "import_skill", (b"package", ADMIN), {}, (b"package", ADMIN, None)),
         (
             "create_http_tool",
             "create_http_tool",
@@ -183,7 +183,7 @@ def test_capability_service_lifecycle_catalog_and_permissions(tmp_path, monkeypa
     repository = Repository(f"sqlite:///{(tmp_path / 'capabilities.sqlite3').as_posix()}")
     try:
         repository.put("projects", {"id": "p", "members": [], "status": "active"})
-        definition = service.import_skill(skill_zip(), "p", ADMIN, repository)
+        definition = service.import_skill(skill_zip(), ADMIN, repository)
         assert definition["upstream_version"] == "1.2.0"
         assert "draft_spec" not in service.capability_view(definition)
         published = service.publish_capability(
@@ -192,7 +192,7 @@ def test_capability_service_lifecycle_catalog_and_permissions(tmp_path, monkeypa
         assert published["current_version"] == 1
         versions = service.capability_versions(definition["id"], ADMIN, repository)
         assert [item["version"] for item in versions] == [1]
-        catalog = service.capability_catalog("p", ADMIN, repository)
+        catalog = service.capability_catalog(ADMIN, repository)
         assert any(item["id"] == definition["id"] for item in catalog["definitions"])
         assert any(item["id"] == definition["id"] for item in catalog["skills"])
         assert (
@@ -205,8 +205,9 @@ def test_capability_service_lifecycle_catalog_and_permissions(tmp_path, monkeypa
         with pytest.raises(service.DomainError, match="不能发布"):
             service.publish_capability(definition["id"], ADMIN, repository)
         stranger = {"id": "stranger", "role": "reviewer"}
+        assert service.capability_definitions(stranger, repository)[0]["id"] == definition["id"]
         with pytest.raises(service.DomainError) as error:
-            service.capability_definitions("p", stranger, repository)
+            service.capability_action(definition["id"], "destroy", stranger, repository)
         assert error.value.status == 403
 
         agent = repository.put(

@@ -97,9 +97,9 @@ def test_default_gateway_cannot_be_reset_by_runtime_data_directory(tmp_path, mon
     assert ModelGateway().ledger.budget()["reserved_cny"] == 2
     missing = tmp_path / "missing.sqlite3"
     monkeypatch.setattr(module, "BUDGET_LEDGER_PATH", missing)
-    with pytest.raises(RuntimeError, match="ledger_missing"):
-        _ = ModelGateway().ledger
-    assert not missing.exists()
+    assert ModelGateway().ledger.budget()["request_count"] == 0
+    assert missing.is_file()
+    assert BudgetLedger(original, require_existing=True).budget()["reserved_cny"] == 2
 
 
 @pytest.mark.asyncio

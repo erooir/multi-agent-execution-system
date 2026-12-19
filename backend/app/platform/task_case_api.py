@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import json
+from typing import Annotated
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, Header, UploadFile
@@ -11,12 +12,14 @@ from fastapi.responses import FileResponse, Response
 from .. import auth
 from . import service as s
 from . import task_cases as cases
+from .asset_originals import UPLOAD_MAX, upload_limit
 from .db import repo
 from .task_case_contracts import (
     CandidateEvaluationInput,
     IngestTokenInput,
     InlineSubmissionInput,
     TaskCaseInput,
+    TaskRenameInput,
 )
 
 router = APIRouter(prefix="/task-cases", tags=["User tasks"])
@@ -66,13 +69,18 @@ def create(body: TaskCaseInput, user: dict = signed_in):
 
 
 @router.get("")
-def history(project_id: str, user: dict = signed_in):
-    return cases.history(project_id, user, repo)
+def history(project_id: str, user: dict = signed_in, summary: bool = False):
+    return cases.history(project_id, user, repo, compact=summary)
 
 
 @router.get("/{case_id}")
 def detail(case_id: str, user: dict = signed_in):
     return cases.get(case_id, user, repo)
+
+
+@router.put("/{case_id}/title")
+def rename(case_id: str, body: TaskRenameInput, user: dict = signed_in):
+    return cases.rename(case_id, body.title, user, repo)
 
 
 @router.delete("/{case_id}", status_code=204)
@@ -158,6 +166,36 @@ def ingest(case_id: str, body: InlineSubmissionInput, authorization: str = Heade
     return {"task_case_id": case_id, "status": result["status"], "submission_accepted": True}
 
 
+@router.post("/{case_id}/materials", status_code=201)
+def add_materials(
+    case_id: str,
+    idempotency_key: Annotated[str, Form(min_length=1, max_length=120)],
+    files: Annotated[list[UploadFile] | None, File()] = None,
+    input_refs: Annotated[list[str] | None, Form()] = None,
+    public_confirmed: bool = Form(False),
+    requirement_id: str = Form(""),
+    user: dict = signed_in,
+):
+    """Attach authorized files as one owner submission. Integration tokens do not grant UI access."""
+    row = cases.required(repo, case_id, user)
+    cases._principal(user)
+    if not 1 <= len(files or []) + len(input_refs or []) <= 50:
+        s.fail("invalid_submission", "请选择 1 至 50 份资料", 422)
+    if files and row["mode"] == "cloud" and not public_confirmed:
+        s.fail("public_required", "请确认文件为获准使用的公开资料", 422)
+    uploads = []
+    remaining = UPLOAD_MAX
+    for upload in files or []:
+        data = upload.file.read(min(remaining, upload_limit(upload.filename or "")) + 1)
+        remaining -= len(data)
+        if remaining < 0:
+            s.fail("input_too_large", "单次上传合计最多 128 MB", 413)
+        uploads.append((upload.filename or "upload", data))
+    return cases.attach_materials(
+        case_id, uploads, input_refs or [], requirement_id, idempotency_key, user, repo
+    )
+
+
 @router.post("/{case_id}/ingest/upload", status_code=201)
 async def ingest_upload(
     case_id: str,
@@ -174,7 +212,7 @@ async def ingest_upload(
     cases.ingest_identity(case_id, token, repo)
     if classification not in {"local", "public"} or not 1 <= len(idempotency_key) <= 130:
         s.fail("invalid_submission", "分类或提交标识无效", 422)
-    content = await file.read(128_000_001)
+    content = await file.read(upload_limit(file.filename or "") + 1)
     with repo.transaction() as tx:
         tx.get("task_cases", case_id, for_update=True)
         user = cases.ingest_identity(case_id, token, tx)
@@ -222,18 +260,15 @@ def download(case_id: str, user: dict = signed_in):
 
 @router.get("/{case_id}/sources/{asset_id}/download")
 def source_download(case_id: str, asset_id: str, user: dict = signed_in):
-    from .runtime import _asset_path
 
     with repo.transaction() as tx:
         case = cases.required(tx, case_id, user)
         if asset_id not in case.get("input_refs", []):
             s.fail("not_found", "资料不属于此任务的输入", 404)
         asset = tx.get("data_assets", asset_id, for_update=True)
-        if (
-            not asset
-            or asset["project_id"] != case["project_id"]
-            or asset.get("task_case_id") not in {None, case_id}
-        ):
+        if not s.library.source_allowed(asset, case["project_id"], case.get("edition_case_id")) or asset.get(
+            "task_case_id"
+        ) not in {None, case_id}:
             s.fail("not_found", "来源不可用", 404)
         s.usable_asset(asset)
         frozen = None
@@ -256,7 +291,7 @@ def source_download(case_id: str, asset_id: str, user: dict = signed_in):
         }
         if asset.get("content_ref"):
             return FileResponse(
-                _asset_path(asset),
+                s.asset_file(asset),
                 media_type=safe_media,
                 filename=asset["name"],
                 content_disposition_type="inline" if inline else "attachment",

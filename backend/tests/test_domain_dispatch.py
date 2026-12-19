@@ -135,14 +135,13 @@ def test_preview_role_contract_can_further_restrict_an_agent_grant(db):
 def test_default_templates_and_public_evidence_keep_the_original_six_pins(db):
     from backend.app.platform.public_evidence import _workflow
 
-    project = fixtures.project(db)
-    legacy = next(a for a in db.list("agents", project["id"]) if a.get("execution_strategy") == "tool_agent")
+    legacy = next(a for a in db.list("agents", "system") if a.get("execution_strategy") == "tool_agent")
     assert {t["id"] for t in legacy["runtime_bindings"]["tools"]} == BASE_TOOL_IDS
     assert all(t["version"] == 4 for t in legacy["runtime_bindings"]["tools"])
     with db.transaction() as tx:
-        _workflow(tx, project["id"])
-        _workflow(tx, project["id"])
-    evidence = db.get("agents", project["id"] + "-public-evidence-agent")
+        _workflow(tx)
+        _workflow(tx)
+    evidence = db.get("agents", "system-public-evidence-agent")
     assert {r["tool_id"] for r in evidence["tool_refs"]} == BASE_TOOL_IDS
     assert len(catalog()["tools"]) > len(BASE_TOOL_IDS)
     validate_frozen(legacy)

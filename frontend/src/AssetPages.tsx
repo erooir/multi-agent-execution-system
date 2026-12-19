@@ -3,14 +3,7 @@ import { CatalogRange } from "./CatalogRange";
 import { OriginalDownload, pdfPreviewHref } from "./OriginalDownload";
 import { ProjectFileUpload } from "./ProjectFileUpload";
 import { useEffect, useState } from "react";
-import {
-  Plus,
-  Search,
-  Layers3,
-  Archive,
-  Pencil,
-  ArrowUpRight,
-} from "lucide-react";
+import { Search, Archive, Pencil, ArrowUpRight } from "lucide-react";
 import { api, idPath, post, remove, readAssetContent } from "./api";
 import { taskTypes, time } from "./domain";
 import type { Item, Mutation, Notify } from "./types";
@@ -30,19 +23,30 @@ import { AgentDetails, AgentVersions } from "./AssetDetails";
 import { ParameterSummary } from "./ToolParameters";
 import { isRestrictedAgent } from "./agentScopeModel";
 import "./agent-registry.css";
+async function editDefinition(
+  kind: "agents" | "workflows",
+  item: Item,
+  open: (item: Item) => void,
+  fail: (message: string) => void,
+) {
+  try {
+    const details = await api<Item>(idPath(kind, item.id));
+    open({ ...details, ...details.pending_definition });
+  } catch (e) {
+    fail((e as Error).message);
+  }
+}
 type Props = {
-  projectId: string;
   canEdit: boolean;
   mutate: Mutation;
   notify: Notify;
 };
 export function AgentDetailsDialog({
-  projectId,
   agents,
+  projectId,
   capabilities,
   canEdit,
   mutate,
-  notify,
   onTask,
   workflows = [],
   assets = [],
@@ -53,6 +57,7 @@ export function AgentDetailsDialog({
   offline = false,
 }: Props & {
   agents: Item[];
+  projectId: string;
   capabilities: Item[];
   onTask: (id: string) => void;
   workflows?: Item[];
@@ -69,30 +74,43 @@ export function AgentDetailsDialog({
     [instances, setInstances] = useState<Item[]>([]),
     [tab, setTab] = useState("definition"),
     [detailError, setDetailError] = useState(""),
+    [retry, setRetry] = useState(0),
     [action, setAction] = useState<{ item: Item; type: string } | null>(null);
-  const fresh = agents.find((a) => a.id === selectedId && a.project_id === projectId);
+  const fresh = agents.find((a) => a.id === selectedId);
   const caseId = fresh && caseBusiness(fresh)?.caseId;
   useEffect(() => {
     if (!fresh) return;
-    let active = true;
+    const controller = new AbortController();
+    const { signal } = controller;
     setDetailError("");
     setVersions([]);
     setInstances([]);
-    Promise.all([
-      api(idPath("agents", fresh.id) + "/versions"),
-      api(idPath("agents", fresh.id) + "/instances"),
-    ])
-      .then(([v, i]) => {
-        if (active) {
-          setVersions(v);
-          setInstances(i);
-        }
-      })
-      .catch((e) => active && setDetailError(e.message));
-    return () => {
-      active = false;
+    const load = async (
+      suffix: string,
+      apply: (rows: Item[]) => void,
+      label: string,
+    ) => {
+      try {
+        const rows = await api<Item[]>(idPath("agents", fresh.id) + suffix, {
+          signal,
+        });
+        if (!signal.aborted) apply(rows);
+      } catch (e) {
+        if (!signal.aborted)
+          setDetailError(
+            (prev) => prev + label + "暂时无法读取。" + (e as Error).message,
+          );
+      }
     };
-  }, [fresh?.id, fresh?.current_version, fresh?.updated_at]);
+    void load("/versions", setVersions, "发布记录");
+    if (projectId)
+      void load(
+        "/instances?project_id=" + encodeURIComponent(projectId),
+        setInstances,
+        "当前工作空间的运行记录",
+      );
+    return () => controller.abort();
+  }, [fresh?.id, fresh?.current_version, fresh?.updated_at, projectId, retry]);
   const actionName: Record<string, string> = {
     publish: "发布新版本",
     disable: "停用",
@@ -104,7 +122,6 @@ export function AgentDetailsDialog({
     <>
       {edit !== undefined && (
         <AgentForm
-          projectId={projectId}
           offline={offline}
           item={edit || undefined}
           agents={agents}
@@ -129,28 +146,57 @@ export function AgentDetailsDialog({
                 { id: "instances", label: `运行实例 · ${instances.length}` },
               ]}
             />
-            {fresh.capabilities?.some((id:string)=>["image_inspect","image_ocr","image_understand"].includes(id)) &&
-              <details className="panel"><summary>图像输入与能力边界</summary>
-                <p>本地可解码图像、检查亮度与对比度，并对清晰或低对比度的文档提取文字。动图只处理首帧。</p>
-                <p>视觉模型在两张合成展板上正确读取编号、图形和颜色。来源位置和版本可以校验；文字遮挡、图外日期和拍摄地点需要额外证据。自然场景尚缺独立实测。</p>
-              </details>}
+            {fresh.capabilities?.some((id: string) =>
+              ["image_inspect", "image_ocr", "image_understand"].includes(id),
+            ) && (
+              <details className="panel">
+                <summary>图像输入与能力边界</summary>
+                <p>
+                  本地可解码图像、检查亮度与对比度，并对清晰或低对比度的文档提取文字。动图只处理首帧。
+                </p>
+                <p>
+                  视觉模型在两张合成展板上正确读取编号、图形和颜色。来源位置和版本可以校验；文字遮挡、图外日期和拍摄地点需要额外证据。自然场景尚缺独立实测。
+                </p>
+              </details>
+            )}
             <dl className="catalog-fields">
-              <dt>业务方向</dt><dd>{businessLabel(fresh)}</dd>
-              {caseId && <><dt>所属案例</dt><dd>{caseId}</dd></>}
-              {fresh.management_profile && <>
-                <dt>创建方式</dt><dd>{fresh.management_profile.creation_method==="interview" ? "对话生成" : "管理配置"}</dd>
-                <dt>创建或分类原因</dt><dd>{fresh.management_profile.reason}</dd>
-              </>}
+              <dt>业务方向</dt>
+              <dd>{businessLabel(fresh)}</dd>
+              {caseId && (
+                <>
+                  <dt>所属案例</dt>
+                  <dd>{caseId}</dd>
+                </>
+              )}
+              {fresh.management_profile && (
+                <>
+                  <dt>创建方式</dt>
+                  <dd>
+                    {fresh.management_profile.creation_method === "interview"
+                      ? "对话生成"
+                      : "管理配置"}
+                  </dd>
+                  <dt>创建或分类原因</dt>
+                  <dd>{fresh.management_profile.reason}</dd>
+                </>
+              )}
             </dl>
             {detailError && (
               <p role="alert" className="error-line">
-                {detailError}
+                {detailError}{" "}
+                <button onClick={() => setRetry((n) => n + 1)}>重试</button>
+              </p>
+            )}
+            {fresh.has_draft && (
+              <p className="notice">
+                已保存修改。其他人仍在使用 v{fresh.current_version}
+                ，发布后才能使用新内容。
               </p>
             )}
             {tab === "definition" && (
               <AgentDetails
                 agent={fresh}
-                canEdit={canEdit && !isRestrictedAgent(fresh)}
+                canEdit={canEdit && !!projectId && !isRestrictedAgent(fresh)}
                 offline={offline}
                 initialToolId={
                   fresh.id === initialId ? initialToolId : undefined
@@ -216,15 +262,18 @@ export function AgentDetailsDialog({
               ))}
           </div>
           {canEdit &&
+            fresh.can_edit &&
             fresh.status !== "destroyed" &&
             !isRestrictedAgent(fresh) && (
               <div className="modal-foot wrap">
                 <button
-                  onClick={() => setEdit(fresh)}
+                  onClick={() =>
+                    editDefinition("agents", fresh, setEdit, setDetailError)
+                  }
                   disabled={fresh.status === "retired"}
                 >
                   <Pencil size={16} />
-                  编辑定义
+                  {fresh.has_draft ? "继续编辑草稿" : "编辑定义"}
                 </button>
                 {(fresh.status === "draft" || fresh.status === "published") && (
                   <button
@@ -290,12 +339,17 @@ export function AgentDetailsDialog({
           }
         />
       )}
-      {!fresh && <Modal title="智能体详情" onClose={onClose}><div className="modal-body"><Empty title="当前工作空间找不到该智能体" /></div></Modal>}
+      {!fresh && (
+        <Modal title="智能体详情" onClose={onClose}>
+          <div className="modal-body">
+            <Empty title="找不到该智能体或暂时无权查看" />
+          </div>
+        </Modal>
+      )}
     </>
   );
 }
 export function WorkflowDetailsDialog({
-  projectId,
   workflows,
   agents,
   canEdit,
@@ -303,7 +357,12 @@ export function WorkflowDetailsDialog({
   notify,
   initialId,
   onClose,
-}: Props & { workflows: Item[]; agents: Item[]; initialId: string; onClose: () => void }) {
+}: Props & {
+  workflows: Item[];
+  agents: Item[];
+  initialId: string;
+  onClose: () => void;
+}) {
   const [edit, setEdit] = useState<Item>(),
     [versions, setVersions] = useState<Item[]>([]),
     [record, setRecord] = useState<Item | null>(null),
@@ -325,7 +384,6 @@ export function WorkflowDetailsDialog({
     <>
       {edit !== undefined && (
         <WorkflowForm
-          projectId={projectId}
           item={edit || undefined}
           agents={agents}
           onClose={() => setEdit(undefined)}
@@ -344,7 +402,8 @@ export function WorkflowDetailsDialog({
             <p>{fresh.description}</p>
             {downstream && (
               <p className="muted">
-                下游技能流程在此只读。通过 /v1/workflows/{fresh.id} 更新版本，保留技能绑定和执行条件。
+                下游技能流程在此只读。通过 /v1/workflows/{fresh.id}{" "}
+                更新版本，保留技能绑定和执行条件。
               </p>
             )}
             <Graph
@@ -408,11 +467,20 @@ export function WorkflowDetailsDialog({
               <p className="muted">尚无发布版本。</p>
             )}
           </div>
-          {canEdit && !fresh.task_case_id && !downstream && (
+          {canEdit && fresh.can_edit && !fresh.task_case_id && !downstream && (
             <div className="modal-foot">
-              <button onClick={() => setEdit(fresh)}>
+              {fresh.has_draft && (
+                <span className="muted">已保存修改，发布后生效。</span>
+              )}
+              <button
+                onClick={() =>
+                  editDefinition("workflows", fresh, setEdit, (message) =>
+                    notify(message, true),
+                  )
+                }
+              >
                 <Pencil size={16} />
-                编辑定义
+                {fresh.has_draft ? "继续编辑草稿" : "编辑定义"}
               </button>
               <button className="primary" onClick={() => setPublish(fresh)}>
                 校验并发布
@@ -467,7 +535,13 @@ export function WorkflowDetailsDialog({
           }
         />
       )}
-      {!fresh && <Modal title="流程详情" onClose={onClose}><div className="modal-body"><Empty title="当前工作空间找不到该流程" /></div></Modal>}
+      {!fresh && (
+        <Modal title="流程详情" onClose={onClose}>
+          <div className="modal-body">
+            <Empty title="找不到该流程或暂时无权查看" />
+          </div>
+        </Modal>
+      )}
     </>
   );
 }
@@ -477,55 +551,66 @@ export function DataPage({
   canEdit,
   mutate,
   notify,
-}: Props & { assets: Item[] }) {
-  const [selectedId, setSelectedId] = useState<string | null>(() => {
-    const params = new URLSearchParams(window.location.search);
-    return params.get("project") === projectId ? params.get("asset") : null;
-  }),
-    [loaded, setLoaded] = useState<{ id: string; value: any } | null>(null),
+  selectedId,
+  selectAsset,
+}: Props & {
+  projectId: string;
+  assets: Item[];
+  selectedId: string | null;
+  selectAsset: (id: string | null) => void;
+}) {
+  const [loaded, setLoaded] = useState<{ id: string; value: any } | null>(null),
     [revoke, setRevoke] = useState<Item | null>(null),
     [includeSupplementary, setIncludeSupplementary] = useState(false),
     [search, setSearch] = useState("");
   const list = assets.filter(
     (a) =>
       (includeSupplementary || a.case_library_role !== "supplementary") &&
-      `${a.name} ${a.source_id} ${a.original_file?.filename ?? ""}`.toLowerCase().includes(search.toLowerCase()),
+      `${a.name} ${a.source_id} ${a.original_file?.filename ?? ""}`
+        .toLowerCase()
+        .includes(search.toLowerCase()),
   );
-  const selected = assets.find((asset) => asset.project_id === projectId && asset.id === selectedId);
-  const readable = selected?.status === "active" && Date.parse(selected.expires_at) > Date.now();
+  const selected = assets.find(
+    (asset) => asset.project_id === projectId && asset.id === selectedId,
+  );
+  const readable =
+    selected?.status === "active" &&
+    Date.parse(selected.expires_at) > Date.now();
   const pdfPreview = pdfPreviewHref(selected);
-  const contentId = readable && (!pdfPreview || selected.is_file_index) ? selected.id : null;
+  const contentId =
+    readable && (!pdfPreview || selected.is_file_index) ? selected.id : null;
   const content = loaded && loaded.id === contentId ? loaded.value : undefined;
   useEffect(() => {
     let current = true;
     setLoaded(null);
     if (contentId) {
       void readAssetContent(contentId)
-        .then((value) => { if (current) setLoaded({ id: contentId, value }); })
-        .catch((e: Error) => { if (current) notify(e.message, true); });
+        .then((value) => {
+          if (current) setLoaded({ id: contentId, value });
+        })
+        .catch((e: Error) => {
+          if (current) notify(e.message, true);
+        });
     }
-    return () => { current = false; };
+    return () => {
+      current = false;
+    };
   }, [contentId, notify]);
-  const selectAsset = (id: string | null) => {
-    setSelectedId(id);
-    const url = new URL(window.location.href);
-    if (id) {
-      url.searchParams.set("view", "library");
-      url.searchParams.set("tab", "data");
-      url.searchParams.set("project", projectId);
-      url.searchParams.set("asset", id);
-    } else {
-      url.searchParams.delete("asset");
-    }
-    window.history.replaceState(null, "", url);
-  };
   return (
     <>
       <SectionTitle
         eyebrow="DATA CATALOG"
-        title="上游数据目录"
+        title="工作空间资料"
         description="按原始模态接入数据，保留来源、版本、访问范围与有效期。"
-        actions={canEdit && <ProjectFileUpload projectId={projectId} mutate={mutate} onUploaded={(asset) => selectAsset(asset.id)} />}
+        actions={
+          canEdit && (
+            <ProjectFileUpload
+              projectId={projectId}
+              mutate={mutate}
+              onUploaded={(asset) => selectAsset(asset.id)}
+            />
+          )
+        }
       />
       <div className="toolbar">
         <div className="search">
@@ -643,7 +728,10 @@ export function DataPage({
               </p>
             )}
             {selected.original_file && (
-              <div><p>{selected.original_file.filename}</p><OriginalDownload asset={selected} /></div>
+              <div>
+                <p>{selected.original_file.filename}</p>
+                <OriginalDownload asset={selected} />
+              </div>
             )}
             {pdfPreview && (
               <iframe

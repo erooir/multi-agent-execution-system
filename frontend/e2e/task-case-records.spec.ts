@@ -66,7 +66,7 @@ async function records(
 
 test("资料准备显示完整目标，去除重复说明并保留新名称", async ({ page }) => {
   await records(page);
-  await page.goto("/?project=project");
+  await page.goto("/?project=project&task_case=first");
   const overview = page.locator(".taskcase-overview");
   await expect(
     overview.getByRole("heading", { name: goal, exact: true }),
@@ -74,9 +74,9 @@ test("资料准备显示完整目标，去除重复说明并保留新名称", as
   await expect(overview.locator(".taskcase-goal")).toHaveCount(1);
   await expect(page.locator(".wb-task-row:not(.is-indented)")).toHaveAttribute(
     "title",
-    goal,
+    new RegExp("^" + goal),
   );
-  await expect(page.getByText("上游提交资料", { exact: true })).toBeVisible();
+  await expect(page.getByText(/通过接口提交资料/)).toBeVisible();
   await expect(
     page.getByText("规划、执行与审核记录", { exact: true }),
   ).toHaveCount(1);
@@ -95,7 +95,7 @@ test("资料准备显示完整目标，去除重复说明并保留新名称", as
   ).toBeVisible();
   await page.getByRole("button", { name: "打开导航" }).click();
   await page.getByRole("button", { name: "新建任务", exact: true }).click();
-  await page.getByText("执行设置", { exact: true }).click();
+  await expect(page.getByLabel("任务目标")).toBeVisible();
   for (const removed of [
     "从问题到可核验的交付",
     "描述你希望完成的工作，平台会判断所需资料，安排智能体和工具，并自动审核结果。",
@@ -107,7 +107,7 @@ test("资料准备显示完整目标，去除重复说明并保留新名称", as
     await expect(page.locator("body")).not.toContainText(removed);
 });
 
-test("删除需确认，成功后选择下一条且刷新不恢复已删任务", async ({ page }) => {
+test("删除需确认，成功后回到新建页，刷新仍可打开其他任务", async ({ page }) => {
   const second = {
     ...makeTask("second", "succeeded"),
     title: "另一个自定义任务",
@@ -116,21 +116,23 @@ test("删除需确认，成功后选择下一条且刷新不恢复已删任务",
   await page.goto("/?project=project&task_case=first");
   await page.getByRole("button", { name: "删除任务记录", exact: true }).click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog).toContainText("历史费用仍保留");
+  await expect(dialog).toContainText("执行、审核和费用记录仍会保留");
   await dialog.getByRole("button", { name: "取消", exact: true }).click();
   expect(calls.deletionCount).toBe(0);
   await page.getByRole("button", { name: "删除任务记录", exact: true }).click();
   await dialog.getByRole("button", { name: "删除记录", exact: true }).click();
-  await expect(page.locator(".taskcase-overview h2")).toHaveText(
-    "另一个自定义任务",
-  );
-  await expect(page.locator(".taskcase-overview p.taskcase-goal")).toHaveText(
-    goal,
-  );
+  await expect(page.locator(".taskcase-create")).toBeVisible();
   await expect(page.locator(".wb-task-row:not(.is-indented)")).toHaveCount(1);
   await expect(page).toHaveURL(/\?project=project$/);
   expect(calls.deletionCount).toBe(1);
   await page.reload();
+  await page
+    .locator(".wb-task-row")
+    .filter({ hasText: "另一个自定义任务" })
+    .click();
+  await expect(page.locator(".taskcase-overview p.taskcase-goal")).toHaveText(
+    goal,
+  );
   await expect(page.locator(".taskcase-overview h2")).toHaveText(
     "另一个自定义任务",
   );
@@ -160,7 +162,7 @@ test("删除被后台拒绝时保留任务与错误，重试成功后最后一�
 
 test("执行中的任务不可直接删除", async ({ page }) => {
   const calls = await records(page, [makeTask("active", "running")]);
-  await page.goto("/?project=project");
+  await page.goto("/?project=project&task_case=active");
   await expect(
     page.getByRole("button", { name: "删除任务记录", exact: true }),
   ).toBeDisabled();

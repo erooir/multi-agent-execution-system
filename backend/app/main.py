@@ -22,6 +22,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .config import allowed_browser_hosts, allowed_browser_origins
+from .platform.asset_originals import UPLOAD_MAX
 from .platform.db import ConcurrentWrite
 from .platform.service import DomainError
 
@@ -43,11 +44,16 @@ class RequestBodyLimitMiddleware:
             declared = -1
         path = scope.get("path", "")
         is_upload = path == "/api/v2/upstream/data-assets/files" or (
-            path.startswith("/api/v2/task-cases/") and path.endswith("/ingest/upload")
+            path.startswith("/api/v2/task-cases/") and path.endswith(("/ingest/upload", "/materials"))
         )
-        limit = 129_000_000 if is_upload else self.max_bytes
+        if is_upload:
+            limit = UPLOAD_MAX + 1_000_000  # Multipart headers and text fields
+        elif path == "/api/v2/system-assets/import":
+            limit = UPLOAD_MAX
+        else:
+            limit = self.max_bytes
         if declared < 0 or declared > limit:
-            return await self.reject(scope, receive, send, 400 if declared < 0 else 413)
+            return await self.reject(scope, receive, send, 400 if declared < 0 else 413, limit, is_upload)
         total = 0
         with tempfile.SpooledTemporaryFile(max_size=1_000_000) as body:
             while True:
@@ -57,7 +63,7 @@ class RequestBodyLimitMiddleware:
                 chunk = message.get("body", b"")
                 total += len(chunk)
                 if total > limit:
-                    return await self.reject(scope, receive, send, 413)
+                    return await self.reject(scope, receive, send, 413, limit, is_upload)
                 body.write(len(chunk).to_bytes(4, "big"))
                 body.write(bytes([bool(message.get("more_body", False))]))
                 body.write(chunk)
@@ -78,13 +84,16 @@ class RequestBodyLimitMiddleware:
             return await self.app(scope, replay, send)
 
     @staticmethod
-    async def reject(scope, receive, send, status):
+    async def reject(scope, receive, send, status, limit, is_upload):
+        maximum = UPLOAD_MAX if is_upload else limit
         response = JSONResponse(
             status_code=status,
             content={
                 "detail": {
                     "code": "invalid_body" if status == 400 else "input_too_large",
-                    "message": "请求体不合法或超过12MB限制",
+                    "message": "请求长度无效"
+                    if status == 400
+                    else f"一次提交最多 {maximum / 1_000_000:g} MB，请分批提交",
                 }
             },
         )
@@ -96,9 +105,12 @@ async def lifespan(app):
     from agno.os import AgentOS
 
     from .auth import ensure_users
+    from .platform import library
+    from .platform.db import repo
     from .platform.runtime import runtime_workflow
 
     ensure_users()
+    library.initialize(repo)
     runtime = AgentOS(
         id="hangzhi-private-v2",
         name="航智智能体管理平台内部运行时",

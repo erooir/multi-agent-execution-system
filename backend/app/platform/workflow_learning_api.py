@@ -7,7 +7,7 @@ from .. import auth
 from . import service as s
 from .dameng import json_scalar
 from .db import repo, tables
-from .workflow_learning import frozen_components, publication, source_available, verified_repairs
+from .workflow_learning import frozen_components, publication, source_available
 
 router = APIRouter(prefix="/workflow-learning", tags=["Workflow learning"])
 read = Depends(auth.require_roles("admin", "operator", "reviewer"))
@@ -45,13 +45,13 @@ def index(project_id: str, user: dict = read):
         recent = [dict(row._mapping) for row in tx.connection.execute(query)]
         flows = [
             {
-                "candidate_id": candidate["id"],
-                "workflow_id": candidate["promoted_workflow_id"],
-                "name": candidate["name"],
-                "evaluation_id": candidate["current_evaluation_id"],
+                "candidate_id": row["candidate_id"],
+                "workflow_id": row["id"],
+                "name": row["name"],
+                "evaluation_id": row["evaluation_id"],
             }
-            for candidate in tx.list("agent_candidates", project_id, status="promoted")
-            if candidate.get("promoted_workflow_id")
+            for row in s.library.records(tx, "workflows", user, scope="reusable", status="published")
+            if row.get("candidate_id")
         ]
         return {"plans": recent, "publications": flows}
 
@@ -108,8 +108,8 @@ def plan_detail(plan_id: str, user: dict = read):
 @router.get("/publications/{candidate_id}")
 def publication_detail(candidate_id: str, user: dict = read):
     with repo.transaction() as tx:
-        candidate = s.required("agent_candidates", candidate_id, user, repository=tx)
-        item = publication(tx, candidate)
+        s.library.access(user)
+        item = publication(tx, candidate_id)
         if not item:
             s.fail("workflow_reuse_unavailable", "流程未通过评测，或来源、依赖或发布状态已变化", 409)
         flow = item["flow"]
@@ -117,8 +117,8 @@ def publication_detail(candidate_id: str, user: dict = read):
             "id": flow["definition_id"],
             "version": flow["version"],
             "checksum": flow["checksum"],
-            "evaluation_id": item["evaluation"]["id"],
-            "checks": item["evaluation"]["checks"],
+            "evaluation_id": flow["evaluation_id"],
+            "checks": item["checks"],
             "steps": [
                 {
                     "label": agent["name"],
@@ -129,5 +129,5 @@ def publication_detail(candidate_id: str, user: dict = read):
                 }
                 for agent, node in zip(item["agents"], flow["nodes"], strict=True)
             ],
-            "repairs": verified_repairs(item["origin"]),
+            "repairs": item["repairs"],
         }

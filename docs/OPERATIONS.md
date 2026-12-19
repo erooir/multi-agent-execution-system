@@ -2,7 +2,7 @@
 
 ## Windows共享账本启动配置
 
-适配工作区可在忽略目录 `.local/budget-ledger-path.txt` 保存唯一历史账本的绝对路径。`scripts/start.ps1` 优先使用环境变量 `HANGZHI_BUDGET_LEDGER_PATH`，其次读取该文件，未配置时使用仓库默认账本。API与Worker继承同一路径；路径加入启动配置标识，变更后需重启服务。在线启动会先验证历史账本可读，缺失时停止启动，不创建空账本。不要复制历史账本成多份并分别消费。
+API、Worker 和备份脚本按相同顺序确定费用账本位置。优先使用 `HANGZHI_BUDGET_LEDGER_PATH`，其次读取 `.local/budget-ledger-path.txt` 中有效的绝对路径或相对项目根目录的路径，最后使用 `.local/budget.sqlite3`。全新环境会自动创建费用记录。历史账本损坏时不会覆盖原文件，平台可以启动，付费调用暂停。迁移已有系统时请先带上最近的完整账本，避免在两台机器重复消费同一额度。
 
 本文对应 v2 契约。Windows 是当前开发环境；本机 Windows CPU 环境已经接通达梦 DM8。最终交付设备、集群、内网推理服务及任务时限需分别在目标环境验收。不得将本机确定性工具运行或 rehearsal 作为离线模型推理证明。
 
@@ -10,17 +10,19 @@
 
 ## 运行边界
 
-日常用户从根路径提问。管理员或项目操作员通过 `/manage` 准备甲方资料、检查运行记录，已有只读观察员可查看其获授权的管理记录。给新注册的提问用户配置项目成员后，用户刷新即可提问，无需安装岗位或配置工作流。
+日常用户在首页填写任务要求，点击工作台“新建任务”也会来到这里。自助注册只创建任务账号。管理员在“设置 → 空间与成员”分配可用空间。以后可在空间右侧菜单里改名或管理成员。移除成员或调整角色后原权限不再生效。
+
+系统目录随服务初始化。新建工作空间只创建空间本身，空间使用的智能体、技能、工具和流程编号在全平台保持一致。完整搬迁时恢复业务库和对应的文件目录。只迁移通用配置时，由管理员在“设置 → 系统资产”中导出，目标平台选择文件检查后导入。重复导入相同内容不会生成第二套定义。草稿、用户、资料、历史任务、HTTP/MCP 连接及密钥不随配置导出。应在目标环境重新配置外部服务，再按导入清单复核依赖。
 
 公开测试环境可使用 `./scripts/start.ps1 -SkipBuild -QuestionPublicEgress`，也可在忽略目录的 `.local/question-public-egress.txt` 保存 `true`。这项部署策略只允许系统在选定资料均已明确获准公开外发时，经统一网关使用公开资料取证。单次问题受任务预算和历史账本共同约束，`-Offline` 会关闭外发。普通用户不选择模型或修改策略。
 
 - API 默认绑定 `127.0.0.1`，Worker 作为独立进程共享平台数据库。只有管理 API 可从浏览器访问，AgentOS 原生模型、团队和工作流路由不公开。
-- `HANGZHI_DATABASE_URL` 配置平台业务库；正式入口强制达梦连接，连接配置缺失即停止启动。达梦凭据仅在服务端环境或受保护凭据文件中设置，不能写入 Git 或命令记录。
-- 身份及设置随业务保存在达梦，迁移保留账号和历史任务，旧登录会话失效。上传文件位于 `.local/platform-assets/`；任务产物以业务库内容及索引保存。
-- 模型历史账本固定为仓库 `.local/budget.sqlite3`。更换业务库、工作目录、`WORKBENCH_DATA_DIR` 或升级代码都不会获得新额度。默认网关在历史账本缺失时拒绝启动计费；只能从完整、可信的最新备份恢复。需要在独立适配目录或独立验收服务中共用同一历史账本时，可显式设置 `HANGZHI_BUDGET_LEDGER_PATH` 指向该唯一原件；不要复制成两份可分别消费的账本，API 与 Worker 必须配置相同路径。
+- `HANGZHI_DATABASE_URL` 指定业务库。正式环境设置 `HANGZHI_REQUIRE_DM=true` 并提供达梦连接。仅在未指定数据库、未要求达梦的本机环境自动使用 SQLite。达梦凭据仅在服务端环境或受保护凭据文件中设置，不能写入 Git 或命令记录。
+- 达梦部署的身份及设置随业务入库。上传文件、知识原件分别放在运行目录下的 `platform-assets` 和 `knowledge-originals`。默认运行目录为 `.local`，可用 `WORKBENCH_DATA_DIR` 统一指定。任务快照保留来源版本和校验值。搬迁旧版记录后无需重新指定旧盘符。
+- 账本独立于工作空间和业务库。更换运行目录或切换模型时，保留原有逐笔费用、预留和累计额度。自动路由可用 `HANGZHI_MODEL_ROUTE=auto`，限定 DeepSeek 或千问分别使用 `deepseek` 和 `intranet`。离线模式不探测模型。
 - 项目根目录 `.env` 会自动加载到 API/Worker。自部署模型使用 `HANGZHI_UPSTREAM_API_KEY`，配置见[最小运行说明](MODEL_API.md)。云模型继续使用 `DEEPSEEK_API_KEY_ZX`（也支持 Windows 同名用户变量）。修改后重启 API/Worker；日志与前端只显示是否已配置，不显示密钥值。
 - 外部 HTTP Tool 需要 `HANGZHI_TOOL_HOSTS`，Streamable HTTP MCP 需要 `HANGZHI_MCP_HOSTS`；stdio MCP 通过 `HANGZHI_MCP_LAUNCHERS` JSON 登记预装绝对路径、固定参数和 cwd。`HANGZHI_ALLOW_LOCAL_HTTP=true` 仅用于明确的本机 fixture。所有 `secret_ref` 只引用 Worker 环境变量，不能把密钥值写入定义。
-- 外部 MCP/Toolkit 由 Agno 原生驱动执行。升级后先运行 `uv sync --frozen --python 3.12`，再执行 `.venv/Scripts/python.exe -m scripts.enable_agent_tools` 补齐新模板；启动脚本会执行 schema v1→v2 加表迁移，不重置身份、业务或预算数据。
+- 外部 MCP 和 Toolkit 由 Agno 原生驱动执行。升级前按目标系统安装锁定依赖。达梦表结构升级按[达梦手册](DAMENG.md)执行，启动后自动迁移系统目录，不需要逐个空间执行安装脚本。
 - 禁止运行时安装依赖、下载模型/字体或启用遥测。RapidOCR 模型随固定依赖提供。对外部请求的许可由任务策略、部署白名单和网关共同执行。
 
 ## 跨任务自动维护开关
@@ -51,7 +53,7 @@ usage = model_gateway.usage(task_id)
 
 ## SQLite 开发环境备份
 
-`scripts/runtime_backup.py` 使用 SQLite backup API，能够纳入 WAL 中已提交的数据；不直接复制打开的数据库主文件。它只备份三个登记数据库及 `platform-assets/`，不会打包整个 `.local`、私有交接包或密钥。
+`scripts/runtime_backup.py` 使用 SQLite backup API，能够纳入 WAL 中已提交的数据；不直接复制打开的数据库主文件。范围包括实际配置的费用账本、用户库、业务库、存在的开发测试账本以及 `platform-assets/`、`knowledge-originals/` 两个文件目录。备份包含私人资料，应单独妥善保存。密钥和交接包不在其中。
 
 1. 先停止 API 和所有 Worker，确认没有活跃进程。跨数据库及文件的一致快照必须在此维护窗口中进行。
 2. 从项目根目录执行：
@@ -125,7 +127,7 @@ usage = model_gateway.usage(task_id)
 
 ## Linux 容器：构建、私有挂载与运行模式（2026-11-02）
 
-当前开发默认允许**通过统一网关**调用固定的已计价模型；没有密钥、当前来源不允许外发、账本不可用或预算不足仍会拒绝。30 个本地用例自身不需要云调用。容器镜像和 wheel 安装可在有网准备机制作，也保留无索引/离线安装路径；此处不声称新版本已在客户目标 Linux 服务上通过验收。
+当前开发默认允许**通过统一网关**调用固定的已计价模型；没有密钥、当前来源不允许外发、账本不可用或预算不足仍会拒绝。当前配套原件场景采用在线分析，离线部署仍可使用本地工具。容器镜像和 wheel 安装可在有网准备机制作，也保留无索引/离线安装路径；此处不声称新版本已在客户目标 Linux 服务上通过验收。
 
 **生成干净的构建目录。** 对应目标工件为 Linux amd64 / ARM64、CPython 3.12；不能用 Windows 91 个 wheel 或旧 Linux 55 包闭包代替。在准备机导出 `uv export --frozen --all-extras --no-dev --no-emit-project --format requirements-txt -o <要求清单>`，为目标 OS/CPU 备齐 wheel。确认应用代码和控制脚本已在 Git 索引内，从这版源码构建 frontend/dist，再执行：
 
@@ -166,7 +168,7 @@ Windows 准备目录 `E:/Hangzhi/offline-media` 中可移植的是与目标组�
 
 | 现象 | 处理 |
 | --- | --- |
-| `ledger_missing` / `ledger_invalid` | 保持云调用关闭，查找完整历史账本并按恢复流程核验，不能新建额度。 |
+| `ledger_missing` / `ledger_invalid` | 首次安装会自动建账。运行中原账本消失或损坏时，检查路径、权限并恢复完整记录后重试。 |
 | budget exhausted | 查看任务与项目的 settled/uncertain 占用；停止新调用，不能释放未知费用或增大历史上限。 |
 | `execution_uncertain` | 对照调用幂等记录和供应商记录；禁止自动重放可能已计费或已有副作用的调用。 |
 | 心跳过期/旧 Worker | 查看任务租约 token 与实例；接管只能使用新 token，旧实例结果必须被拒绝。 |

@@ -22,6 +22,8 @@ from packaging.utils import canonicalize_name, parse_wheel_filename
 
 ROOT_FILES = {
     "AGENTS.md",
+    ".env.example",
+    "start-hangzhi.bat",
     "README.md",
     "LICENSE",
     "NOTICE",
@@ -68,7 +70,8 @@ BUILD_SCRIPTS = {
     "scripts/dm_database.py",
     "scripts/dm_business_migration.py",
     "scripts/register_reference_batches.py",
-    "scripts/verify_case_batch.py",
+    "scripts/publish_case_edition.py",
+    "scripts/verify_casework_matrix.py",
 }
 CASE_EXTRAS = {
     "dmpython",
@@ -88,16 +91,30 @@ def public_frontend(root):
     if dist.is_symlink() or not dist.resolve().is_relative_to(root.resolve()):
         raise ValueError("前端构建不能引用外部目录")
     files = {}
+    manifest = dist / ".vite/manifest.json"
+    active = None
+    if manifest.is_file():
+        if manifest.is_symlink() or not manifest.resolve().is_relative_to(dist.resolve()):
+            raise ValueError("前端清单不能引用外部文件")
+        # A rebuild can leave older hashed chunks on a busy Windows installation.
+        chunks = json.loads(manifest.read_text(encoding="utf-8"))
+        active = {"index.html"}
+        for chunk in chunks.values():
+            active.add(chunk["file"])
+            active.update(chunk.get("css", []))
+            active.update(chunk.get("assets", []))
     for path in sorted(dist.rglob("*")):
         name = path.relative_to(dist).as_posix()
         if path.is_symlink() or not path.resolve().is_relative_to(dist.resolve()):
             raise ValueError("前端构建目录不能含外部文件引用")
-        if not path.is_file():
+        if not path.is_file() or path == manifest:
             continue
         if name != "index.html" and not re.fullmatch(
             r"assets/[\w.-]+-[A-Za-z0-9_-]{8,}\.(js|css)", name, re.ASCII
         ):
             raise ValueError("前端构建含未列入发布范围的文件；使用洁净构建目录")
+        if active is not None and name not in active:
+            continue
         data = path.read_bytes()
         if any(re.search(pattern, data) for pattern in SECRET_PATTERNS):
             raise ValueError("前端构建可能含凭据")
@@ -108,6 +125,8 @@ def public_frontend(root):
         ):
             raise ValueError("前端构建依赖外部资源")
         files["frontend/dist/" + name] = data
+    if active is not None and len(files) != len(active):
+        raise ValueError("缺少当前版本的前端文件，请重新构建")
     return files
 
 
@@ -207,7 +226,7 @@ def create_container_context(root, output, wheelhouse, requirements, target):
         name
         for name in names
         if name in BUILD_SCRIPTS
-        or name == "backend/__init__.py"
+        or name in {"backend/__init__.py", "backend/app/casework/scenarios.json"}
         or name.startswith("backend/app/")
         and name.endswith(".py")
         or name.startswith("skills/")
@@ -216,6 +235,9 @@ def create_container_context(root, output, wheelhouse, requirements, target):
     required = BUILD_SCRIPTS | {
         "backend/app/main.py",
         "backend/app/casework/engine.py",
+        "backend/app/casework/scenarios.json",
+        "backend/app/platform/library.py",
+        "backend/app/model_routing.py",
         "backend/app/casework/reference_batches.py",
         "backend/app/platform/dameng.py",
         "backend/app/casework/provider_versions.py",
@@ -262,7 +284,7 @@ def validate_public_path(name: str) -> None:
         or not path.parts
         or any(part in DENIED_PARTS for part in path.parts)
         or path.suffix.lower() in DENIED_SUFFIXES
-        or path.name.startswith(".env")
+        or (path.name.startswith(".env") and name != ".env.example")
         or (len(path.parts) == 1 and path.name not in ROOT_FILES)
         or (len(path.parts) > 1 and path.parts[0] not in ROOT_DIRECTORIES)
     ):

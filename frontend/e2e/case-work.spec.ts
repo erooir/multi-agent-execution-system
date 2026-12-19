@@ -1,127 +1,129 @@
+import { test, expect } from "@playwright/test";
 import { adminSession } from "./admin-session";
 import { group, workspacePage } from "./workspace-navigation";
-import { test, expect } from "@playwright/test";
 
-test("用例任务：真实提交、三节点审核、来源证据与智能体监测", async ({
+test("当前交付的 30 个场景跨两个空间共用发布版本，自己的资料只关联到选中的任务", async ({
   page,
 }) => {
   expect((await adminSession(page.context())).ok()).toBeTruthy();
-  await page.goto("/manage");
-  await expect(page.locator(".wb-main")).toBeVisible();
-  const name = "用例验收-" + Date.now();
-  const p = await page.request.post("/api/v2/projects", { data: { name } });
-  expect(p.ok()).toBeTruthy();
-  const { id } = await p.json();
-  const fields = [
-    {
-      kind: "policy",
-      start_year: 2000,
-      target_year: 2004,
-      baseline_years: [2000, 2002],
-      extent_unit: "km²",
-    },
-    ...[10, 12, 14, 11, 9].map((extent, i) => ({
-      year: 2000 + i,
-      month: 9,
-      hemisphere: "N",
-      extent,
-    })),
-  ];
-  const a = await page.request.post("/api/v2/data-assets", {
+  const create = async (name: string) =>
+    (
+      await page.request.post("/api/v2/projects", {
+        data: { name: name + Date.now() },
+      })
+    ).json();
+  const first = await create("场景甲"),
+    second = await create("场景乙");
+  const bootstrap = async (id: string) =>
+    (
+      await page.request.get("/api/v2/bootstrap?scope=current&project_id=" + id)
+    ).json();
+  const before = await bootstrap(first.id);
+  const idVersions = (state: any) =>
+    state.agents
+      .filter((a: any) => a.edition_executor)
+      .map((a: any) => [a.id, a.current_version, a.updated_at])
+      .sort();
+  expect(idVersions(before)).toHaveLength(32);
+  expect(idVersions(await bootstrap(second.id))).toEqual(idVersions(before));
+  const file = await page.request.post("/api/v2/data-assets", {
     data: {
-      project_id: id,
-      name: "合成逐年观测",
+      name: "自带的合成观测",
+      source_id: "test",
+      source_version: "1",
+      provenance: "公开合成测试",
       modality: "structured",
       media_type: "application/json",
-      content: { records: fields },
-      source_id: "G03:test-observation",
-      provenance: "synthetic",
-      classification: "local",
+      project_id: second.id,
+      classification: "public",
+      content: [
+        { year: 2025, value: 50 },
+        { year: 2026, value: 52 },
+      ],
     },
   });
-  expect(a.ok()).toBeTruthy();
-  const source = await a.json();
-  await page.reload();
-  await group(page, id).click();
-  await workspacePage(page, "场景分析");
-  await page.getByRole("button", { name: "发布本项目用例岗位与流程" }).click();
-  await page.getByRole("button", { name: /^地理与时序/ }).click();
-  const card = page.locator(".cc-card").filter({ hasText: "G03" });
-  await card.getByRole("button", { name: "创建用例任务" }).click();
-  const dlg = page.getByRole("dialog");
-  await dlg.getByRole("button", { name: "自定义项目资料" }).click();
-  await expect(dlg.getByRole("combobox", { name: /^分析用例/ })).toHaveValue(
-    "G03",
-  );
-  await dlg.getByLabel("验收范围").selectOption("sample");
-  await dlg.getByRole("checkbox", { name: /合成逐年观测/ }).check();
-  await dlg.getByRole("button", { name: "检查匹配与授权" }).click();
-  await expect(dlg.getByRole("status")).toContainText("预检查通过");
-  const accepted = page.waitForResponse(
-    (r) => r.url().endsWith("/api/v2/tasks") && r.request().method() === "POST",
-  );
-  await dlg.getByRole("button", { name: "提交并自动执行" }).click();
-  const task = await (await accepted).json();
-  expect(task.request.case_id).toBe("G03");
-  expect(task.request.input_refs).toEqual([source.id]);
-  await expect(page.locator(".task-strip .badge")).toHaveText("成功", {
-    timeout: 35000,
+  expect(file.ok()).toBeTruthy();
+  const source = await file.json();
+  const activity: string[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "POST") activity.push(new URL(r.url()).pathname);
   });
-  const tokenCard = page.locator(".task-outcome-grid > div").filter({ hasText: "本任务 Token 用量" });
-  await expect(tokenCard.locator("strong")).toHaveText("0");
-  await expect(tokenCard).toContainText("输入 0 · 输出 0");
-  await page.getByRole("button", { name: "执行图与实例", exact: true }).click();
-  await expect(page.locator(".react-flow__node")).toHaveCount(3);
-  const detail = await (
-    await page.request.get("/api/v2/tasks/" + task.id)
+  await page.goto("/manage?view=casework&project=" + first.id);
+  const cards = page.locator(".cc-card");
+  await expect(cards).toHaveCount(30);
+  for (const name of ["战场情报", "地理态势", "科技情报"]) {
+    await page.locator(".cc-chip").filter({ hasText: name }).click();
+    await expect(cards).toHaveCount(10);
+  }
+  await group(page, second.id).click();
+  await expect(cards).toHaveCount(30);
+  await page.getByLabel("搜索场景").fill("G03");
+  await expect(cards).toHaveCount(1);
+  await cards.getByText(/任务目标和所需资料/).click();
+  const goal = await cards.locator("details p").first().textContent();
+  await cards.getByRole("button", { name: "用自己的资料新建" }).click();
+  await expect(page).toHaveURL(new RegExp("/\\?project=" + second.id + "$"));
+  await expect(
+    page.getByRole("textbox", { name: "任务目标", exact: true }),
+  ).toHaveValue(goal!);
+  await page.getByText("从工作空间选择", { exact: true }).click();
+  await page.getByLabel(/自带的合成观测/).check();
+  await expect(page.getByLabel(/允许模型处理/)).not.toBeChecked();
+  await page.getByRole("button", { name: "创建任务", exact: true }).click();
+  await expect(page.locator(".taskcase-overview")).toBeVisible();
+  const id = new URL(page.url()).searchParams.get("task_case");
+  const task = await (
+    await page.request.get("/api/v2/task-cases/" + id)
   ).json();
-  expect(detail.artifacts).toHaveLength(1);
-  expect(detail.artifacts[0].content.products.anomaly.difference).toBe(-3);
-  expect(detail.quality_verdict.passed).toBe(true);
-  await workspacePage(page, "智能体监测");
-  const monitored = page
-    .locator("tbody tr")
-    .filter({ hasText: "独立证据核查员" });
+  expect(task.project_id).toBe(second.id);
+  expect(task.input_refs).toEqual([source.id]);
+  expect(task.edition_case_id).toBeFalsy();
+  expect(task.public_egress_authorized).toBe(false);
+  expect(activity).toEqual([
+    "/api/v2/task-cases",
+    "/api/v2/task-cases/" + id + "/materials",
+  ]);
+  await group(page, first.id).click();
   await expect(
-    monitored.getByRole("cell", { name: "1 / 1", exact: true }),
-  ).toBeVisible();
-  await expect(
-    monitored.getByRole("cell", { name: "空闲", exact: true }),
-  ).toBeVisible();
-  await expect(
-    monitored.getByRole("cell", { name: "0 / 0", exact: true }),
-  ).toBeVisible();
-  await monitored.getByRole("button", { name: /review/ }).click();
-  await expect(page.locator(".task-strip .badge")).toHaveText("成功");
-  const finding = detail.artifacts[0].content.tool_findings.find(
-    (item: any) => item.tool_id === "series.baseline_anomaly",
-  );
-  expect(finding.tool_call_id).toBeTruthy();
-  await page.getByRole("button", { name: /^结果与产物/ }).click();
-  const artifactUrl = "/api/v2/artifacts/" + detail.artifacts[0].id;
-  await expect(page.getByRole("link", { name: "下载可读成果包" })).toHaveAttribute("href", artifactUrl + "/case-package");
-  await expect(page.getByRole("link", { name: "下载原始文件" })).toHaveAttribute("href", artifactUrl + "/download");
-  await page.getByRole("button", { name: "查看内容", exact: true }).click();
-  await expect(page.getByRole("dialog").getByRole("link", { name: "下载可读成果包" })).toHaveAttribute("href", artifactUrl + "/case-package");
-  await expect(page.getByRole("region", { name: "主要发现" })).toContainText("2004");
-  await page
-    .locator("summary")
-    .filter({ hasText: "注册工具的实际观测" })
-    .click();
-  await page.locator("summary").filter({ hasText: finding.tool_id }).click();
-  await page.getByRole("button", { name: "追溯实际调用" }).click();
-  const trace = page.getByRole("dialog", { name: "工具调用详情" });
-  await expect(trace).toContainText(finding.tool_call_id);
-  await expect(trace).toContainText("第 1 轮");
-  await expect(trace).toContainText("合成逐年观测");
-  await expect(trace).toContainText("baseline_mean");
-  const revoke = await page.request.post(
-    "/api/v2/data-assets/" + finding.source_refs[0] + "/revoke",
-  );
-  expect(revoke.ok()).toBeTruthy();
-  await expect(trace).not.toBeVisible({ timeout: 10_000 });
-  await expect(
-    page.getByRole("button", { name: "查看内容", exact: true }),
-  ).toBeDisabled();
-  await expect(page.getByRole("link", { name: "下载可读成果包" })).toHaveCount(0);
+    page.getByRole("textbox", { name: "任务目标", exact: true }),
+  ).toHaveValue("");
+  await expect(page.locator(".wb-task-row")).toHaveCount(0);
+  await workspacePage(page, "场景分析");
+  await expect(cards).toHaveCount(30);
+  expect(idVersions(await bootstrap(second.id))).toEqual(idVersions(before));
+});
+
+test("流程图在首次打开、移动宽度和重新适配后完整居中", async ({ page }) => {
+  expect((await adminSession(page.context())).ok()).toBeTruthy();
+  await page.goto("/manage?view=casework");
+  await page.locator(".cc-card").first().getByText("查看流程").click();
+  const canvas = page.getByRole("dialog").locator(".graph .react-flow").first();
+  const centered = () =>
+    canvas.evaluate((root) => {
+      const frame = root.getBoundingClientRect();
+      const nodes = Array.from(root.querySelectorAll(".react-flow__node")).map(
+        (n) => n.getBoundingClientRect(),
+      );
+      const l = Math.min(...nodes.map((n) => n.left)) - frame.left,
+        r = frame.right - Math.max(...nodes.map((n) => n.right));
+      const t = Math.min(...nodes.map((n) => n.top)) - frame.top,
+        b = frame.bottom - Math.max(...nodes.map((n) => n.bottom));
+      return (
+        nodes.length === 3 &&
+        frame.width > 0 &&
+        Math.min(l, r, t, b) > 0 &&
+        Math.abs(l - r) < 8 &&
+        Math.abs(t - b) < 8
+      );
+    });
+  for (const width of [1440, 390, 1200]) {
+    await page.setViewportSize({ width, height: 890 });
+    await expect.poll(centered).toBe(true);
+  }
+  const viewport = canvas.locator(".react-flow__viewport");
+  const prior = await viewport.getAttribute("style");
+  await canvas.getByRole("button", { name: "放大", exact: true }).click();
+  await expect.poll(() => viewport.getAttribute("style")).not.toBe(prior);
+  await canvas.getByRole("button", { name: "居中显示全部步骤" }).click();
+  await expect.poll(centered).toBe(true);
 });

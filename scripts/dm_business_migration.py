@@ -16,8 +16,13 @@ from backend.app.platform.db_schema import AUTONOMY_TABLES, CAPABILITY_TABLES, S
 
 
 def _check_asset(payload, assets_dir):
-    ref = Path(payload["content_ref"])
-    if ref.is_symlink() or not ref.is_file() or not ref.resolve().is_relative_to(assets_dir.resolve()):
+    from backend.app.platform.service import DomainError, asset_file
+
+    try:
+        ref = asset_file(payload, assets_dir)
+    except DomainError:
+        raise ValueError("媒体原件缺失或超出受控资产目录；不能保留无效快照") from None
+    if not ref.is_file():
         raise ValueError("媒体原件缺失或超出受控资产目录；不能保留无效快照")
     with ref.open("rb") as handle:
         if hashlib.file_digest(handle, "sha256").hexdigest() != payload.get("checksum"):
@@ -90,7 +95,7 @@ def import_business(engine, source: Path, assets_dir: Path):
                                 if name == "tasks":
                                     item["cancel_requested"] = bool(item["cancel_requested"])
                                 if name == "data_assets" and item["payload"].get("content_ref"):
-                                    _check_asset(item["payload"], assets_dir)
+                                    _check_asset({**item["payload"], "id": item["id"]}, assets_dir)
                                 expected[item["id"]] = item
                                 target.execute(table.insert().values(**item))
                             actual = {

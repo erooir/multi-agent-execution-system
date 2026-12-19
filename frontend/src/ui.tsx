@@ -1,5 +1,5 @@
 import {
-  useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
@@ -7,6 +7,93 @@ import {
 } from "react";
 import { X, LoaderCircle, Inbox, ArrowUpRight, CircleHelp } from "lucide-react";
 import { statusNames, statusTone } from "./domain";
+import type { Item } from "./types";
+
+export function WorkspaceFiles({
+  assets,
+  cloud,
+  selected,
+  exclude = [],
+  onChange,
+}: {
+  assets: Item[];
+  cloud: boolean;
+  selected: string[];
+  exclude?: string[];
+  onChange: (ids: string[]) => void;
+}) {
+  const [filter, setFilter] = useState("");
+  const choices = assets.filter(
+    (a) =>
+      a.status === "active" &&
+      !a.task_case_id &&
+      !a.is_file_index &&
+      (!cloud || a.classification === "public") &&
+      !exclude.includes(a.id) &&
+      Date.parse(a.expires_at) > Date.now(),
+  );
+  const missing = selected.filter((id) => !choices.some((a) => a.id === id));
+  const shown = choices.filter((a) =>
+    a.name.toLowerCase().includes(filter.trim().toLowerCase()),
+  );
+  if (!choices.length && !missing.length) return null;
+  return (
+    <>
+      {!!missing.length && (
+        <p className="warning">
+          有 {missing.length} 份已选资料不在当前可用范围内。
+          <button
+            type="button"
+            onClick={() =>
+              onChange(selected.filter((id) => !missing.includes(id)))
+            }
+          >
+            移除不可用资料
+          </button>
+        </p>
+      )}
+      {choices.length > 0 && (
+        <details>
+          <summary>
+            从工作空间选择
+            {selected.length ? "（已选 " + selected.length + " 份）" : ""}
+          </summary>
+          <div className="task-material-options">
+            {(choices.length > 6 || filter) && (
+              <input
+                type="search"
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+                placeholder="查找资料"
+                aria-label="查找工作空间资料"
+              />
+            )}
+            {shown.map((a) => (
+              <label key={a.id} className="taskcase-check">
+                <input
+                  type="checkbox"
+                  checked={selected.includes(a.id)}
+                  onChange={(e) =>
+                    onChange(
+                      e.target.checked
+                        ? [...selected, a.id]
+                        : selected.filter((id) => id !== a.id),
+                    )
+                  }
+                />
+                <span>
+                  {a.name} · {a.source_version}
+                </span>
+              </label>
+            ))}
+            {!shown.length && <span role="status">没有匹配的资料</span>}
+          </div>
+        </details>
+      )}
+    </>
+  );
+}
+
 export function Badge({
   status,
   children,
@@ -191,7 +278,7 @@ export function Modal({
   const ref = useRef<HTMLDialogElement>(null),
     closeRef = useRef(onClose);
   closeRef.current = onClose;
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = ref.current;
     const previous = document.activeElement as HTMLElement;
     el?.showModal();
@@ -245,44 +332,29 @@ export function FormModal({
   onSubmit,
   submit = "保存",
   wide = false,
-  embedded = false,
-  formId,
 }: {
   title: string;
   children: ReactNode;
   onClose: () => void;
-  onSubmit: () => Promise<any>;
+  onSubmit: (form: HTMLFormElement) => Promise<any>;
   submit?: string;
   wide?: boolean;
-  embedded?: boolean;
-  formId?: string;
 }) {
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   async function save(e: FormEvent) {
     e.preventDefault();
+    if (busy) return;
     setBusy(true);
     setError("");
     try {
-      await onSubmit();
+      await onSubmit(e.currentTarget as HTMLFormElement);
       onClose();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }
-  }
-  /* Embedded mode renders only the fields: a parent dialog supplies the
-     chrome and its own submit button via `form={formId}`. */
-  if (embedded) {
-    return (
-      <form id={formId} onSubmit={save}>
-        <fieldset disabled={busy}>
-          {children}
-          {error && <ErrorLine>{error}</ErrorLine>}
-        </fieldset>
-      </form>
-    );
   }
   return (
     <Modal

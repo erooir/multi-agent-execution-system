@@ -45,27 +45,25 @@ test("同名项目区分、改名保存和项目范围保持", async ({ page }) 
   await page.goto("/manage");
   await group(page, first.id).click();
   await workspacePage(page, "设置");
-  await page.getByRole("button", { name: "项目与成员", exact: true }).click();
+  await page.getByRole("button", { name: "空间与成员", exact: true }).click();
   const row = page
     .getByRole("row")
     .filter({ has: page.getByText(first.id, { exact: true }) });
   await row.getByRole("button", { name: "改名", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "修改项目名称" });
-  await expect(dialog.getByLabel("项目名称")).toHaveValue(name);
-  await dialog.getByLabel("项目名称").fill("取消的名称");
+  const dialog = page.getByRole("dialog", { name: "重命名工作空间" });
+  await expect(dialog.getByLabel("工作空间名称")).toHaveValue(name);
+  await dialog.getByLabel("工作空间名称").fill("取消的名称");
   await dialog.getByRole("button", { name: "取消", exact: true }).click();
   await expect(firstLabel).toHaveText(firstName);
   await row.getByRole("button", { name: "改名", exact: true }).click();
   const renamed = `已改名-${Date.now()}`;
-  await dialog.getByLabel("项目名称").fill(renamed);
+  await dialog.getByLabel("工作空间名称").fill(renamed);
   await dialog.getByRole("button", { name: "保存", exact: true }).click();
   await expect(dialog).not.toBeVisible();
   await expect(currentGroup(page)).toHaveAttribute("data-project-id", first.id);
   await expect(firstLabel).toHaveText(renamed);
   await expect(secondLabel).toHaveText(name);
-  await expect(currentGroup(page).locator(".wb-current-project")).toHaveText(
-    "当前",
-  );
+  await expect(currentGroup(page)).toHaveAttribute("aria-current", "true");
   await page.reload();
   await expect(firstLabel).toHaveText(renamed);
   await group(page, first.id).click();

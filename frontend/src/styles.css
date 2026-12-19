@@ -1157,6 +1157,18 @@ details > summary {
   border-radius: 8px;
   overflow: hidden;
 }
+.graph.is-expanded {
+  height: clamp(480px, 76dvh, 950px);
+}
+.graph-expand {
+  position: absolute;
+  right: 10px;
+  top: 10px;
+  z-index: 4;
+  background: white;
+  min-height: 32px;
+  padding: 6px 8px;
+}
 .graph-caption {
   position: absolute;
   left: 14px;
@@ -1168,6 +1180,18 @@ details > summary {
   font-size: 13px;
   color: var(--muted);
   pointer-events: none;
+}
+.graph .react-flow__minimap,
+.builder-canvas .react-flow__minimap {
+  max-width: min(22%, 145px);
+  height: auto;
+  max-height: 20%;
+}
+.graph .react-flow__minimap svg,
+.builder-canvas .react-flow__minimap svg {
+  display: block;
+  width: 100%;
+  height: auto;
 }
 .agent-node {
   width: 268px;

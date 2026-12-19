@@ -4,16 +4,37 @@ import ipaddress
 import math
 import os
 import re
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-# The lifetime budget belongs to this project, never to a disposable runtime directory.
-BUDGET_LEDGER_PATH = Path(
-    os.environ.get("HANGZHI_BUDGET_LEDGER_PATH", str(PROJECT_ROOT / ".local" / "budget.sqlite3"))
-)
+
+
+def ledger_path(root: Path = PROJECT_ROOT, *, use_environment=True) -> Path:
+    """API, Worker, CLI and the Windows launcher share one installation ledger."""
+    explicit = os.getenv("HANGZHI_BUDGET_LEDGER_PATH", "").strip()
+    if use_environment and explicit:
+        return Path(explicit).expanduser().absolute()
+    local = root / ".local"
+    pointer = local / "budget-ledger-path.txt"
+    try:
+        saved = pointer.read_text(encoding="utf-8-sig").strip()
+        if saved:
+            shared = root / saved
+            if shared.is_file():
+                return shared
+    except (FileNotFoundError, UnicodeError, ValueError):
+        pass
+    except OSError:
+        # A stale pointer may reference an unavailable volume after migration.
+        pass
+    return local / "budget.sqlite3"
+
+
+BUDGET_LEDGER_PATH = ledger_path()
 DATA_DIR = Path(os.environ.get("WORKBENCH_DATA_DIR", str(PROJECT_ROOT / ".local")))
 MODEL_ID = os.environ.get("HANGZHI_MODEL_ID", "deepseek-flash")
 PRICED_MODEL_IDS = frozenset({"deepseek-flash", "deepseek-v4-flash"})
@@ -41,7 +62,19 @@ class IntranetProvider:
     max_task_requests: int = 60
 
 
+route_override: ContextVar[tuple[IntranetProvider | None, bool] | None] = ContextVar(
+    "model_override", default=None
+)
+
+
 def intranet_provider() -> IntranetProvider | None:
+    override = route_override.get()
+    if override is not None:
+        return override[0]
+    return configured_intranet()
+
+
+def configured_intranet() -> IntranetProvider | None:
     """Operator-owned numeric address only. DNS and proxy lookups are unnecessary."""
     endpoint = os.environ.get("HANGZHI_UPSTREAM_MODEL_URL", "")
     model = os.environ.get("HANGZHI_UPSTREAM_MODEL_ID", "")
@@ -184,6 +217,8 @@ def allowed_browser_hosts() -> tuple[str, ...]:
 
 
 def get_api_key() -> str | None:
+    if (override := route_override.get()) is not None and override[1]:
+        return None
     if intranet_provider():
         key = os.environ.get("HANGZHI_UPSTREAM_API_KEY", "").strip()
         if key and key == _deepseek_key():
@@ -202,7 +237,7 @@ def _deepseek_key() -> str | None:
         try:
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as key:
                 return str(winreg.QueryValueEx(key, "DEEPSEEK_API_KEY_ZX")[0]).strip()
-        except FileNotFoundError:
+        except OSError:
             pass
     return None
 
@@ -222,7 +257,7 @@ def get_settings() -> dict:
         "base_url": upstream.base_url if upstream else "https://api.deepseek.com",
         "provider": "intranet" if upstream else "deepseek",
         "budget_limit_cny": limit,
-        "default_mode": saved.get("default_mode", "rehearsal"),
+        "default_mode": saved.get("default_mode", "live"),
         "max_concurrent_runs": task_slots(),
         "max_output_tokens": min(
             int(

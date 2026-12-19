@@ -83,7 +83,9 @@ test("任务详情、步骤弹窗与终态任务删除", async ({ page }) => {
   });
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.getByRole("button", { name: "删除任务", exact: true }).click();
-  await expect(page.getByRole("dialog")).toContainText("累计费用仍保留");
+  await expect(page.getByRole("dialog")).toContainText(
+    "执行、审核和费用记录仍会保留",
+  );
   await page
     .getByRole("dialog")
     .getByRole("button", { name: "取消", exact: true })
@@ -92,7 +94,7 @@ test("任务详情、步骤弹窗与终态任务删除", async ({ page }) => {
   await page.getByRole("button", { name: "删除任务", exact: true }).click();
   await page
     .getByRole("dialog")
-    .getByRole("button", { name: "确认删除", exact: true })
+    .getByRole("button", { name: "删除记录", exact: true })
     .click();
   await expect(
     page.getByRole("heading", { name: "任务中心", exact: true }),

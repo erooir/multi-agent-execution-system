@@ -1,213 +1,82 @@
 import { useEffect, useState } from "react";
-import { Activity, ArrowRight, Layers3, Search, Users } from "lucide-react";
-import { api, post } from "./api";
-import type { Item, Mutation } from "./types";
-import { SectionTitle, Empty } from "./ui";
-import { TaskForm, editionDraft } from "./Forms";
-import { verifiedCaseSamples } from "./caseSamples";
-import type { CaseChoice } from "./CaseDemoSample";
+import { ArrowRight, Layers3, Search, Users } from "lucide-react";
+import { api } from "./api";
+import type { Item } from "./types";
+import { SectionTitle, Empty, ErrorLine } from "./ui";
+import { scenarioStatus } from "./taskCases";
 import SemanticEvidence from "./SemanticEvidence";
-import { CaseRoleComparison, caseRoleAgent, RoleFacts } from "./CaseRoles";
+import { CaseRoleComparison, caseRoleAgent } from "./CaseRoles";
 import "./case-catalog.css";
 
-export type CaseTab = "catalog" | "roles" | "semantic";
-
-const legacyFamilies: Record<string, string> = {
-  B: "事件与历史",
-  T: "科技研究",
-  G: "地理与时序",
+const families: Record<string, string> = {
+  B: "战场情报",
+  T: "科技情报",
+  G: "地理态势",
 };
-const editionFamilies: Record<string, string> = { B: "战场情报", T: "科技情报", G: "地理情报" };
-
-export function useCaseCatalog(projectId: string, userId?: string) {
-  const [revision, setRevision] = useState(0);
-  const [result, setResult] = useState<{
-    projectId: string; userId: string; rows?: Item[]; error?: string;
-  } | null>(null);
-  useEffect(() => {
-    if (!projectId || !userId) {
-      setResult(null);
-      return;
-    }
-    const controller = new AbortController();
-    const { signal } = controller;
-    api<Item[]>("/v2/casework/catalog?project_id=" + encodeURIComponent(projectId), { signal })
-      .then((rows) => { if (!signal.aborted) setResult({ projectId, userId, rows }); })
-      .catch((e: Error) => { if (!signal.aborted) setResult({ projectId, userId, error: e.message }); });
-    return () => controller.abort();
-  }, [projectId, userId, revision]);
-  const current = result?.projectId === projectId && result.userId === userId ? result : null;
-  return { rows: current?.rows, error: current?.error, refresh: () => setRevision((n) => n + 1) };
-}
-
-function CaseRoleDetails({ role, agents, caseId, tools, onOpen }: {
-  role: Item; agents: Item[]; caseId: string; tools: Item[]; onOpen: () => void;
-}) {
-  const [open, setOpen] = useState(false);
-  return (
-    <details onToggle={(event) => {
-      const expanded = event.currentTarget.open;
-      setOpen(expanded);
-      if (expanded) onOpen();
-    }}>
-      <summary>职责、共用算法与授权清单</summary>
-      {open && <RoleFacts role={role} tools={tools} agent={caseRoleAgent(agents, caseId, "analyze")} />}
-    </details>
-  );
-}
 
 export default function Casework({
   projectId,
-  canEdit,
-  mutate,
-  assets,
+  canSubmit,
   agents,
-  workflows,
+  assets,
   tasks,
-  directory,
-  capabilities,
   offline,
-  initialTab = "catalog",
   onTask,
+  onUse,
+  onAgent,
+  onWorkflow,
 }: {
   projectId: string;
-  canEdit: boolean;
-  mutate: Mutation;
-  assets: Item[];
+  canSubmit: boolean;
   agents: Item[];
-  workflows: Item[];
+  assets: Item[];
   tasks: Item[];
-  directory: ReturnType<typeof useCaseCatalog>;
-  capabilities?: Item[];
   offline: boolean;
-  initialTab?: CaseTab;
   onTask: (id: string) => void;
+  onUse: (row: Item, originals: boolean) => void;
+  onAgent: (id: string) => void;
+  onWorkflow: (id: string) => void;
 }) {
-  const catalog = directory.rows ?? [];
-  const catalogLoaded = directory.rows !== undefined;
-  const publishedEdition = Boolean(catalog[0]?.edition);
-  const families = publishedEdition ? editionFamilies : legacyFamilies;
-  const [tools, setTools] = useState<Item[]>([]),
-    [toolsRequested, setToolsRequested] = useState(initialTab === "roles"),
-    [toolError, setToolError] = useState(""),
-    [compareId, setCompareId] = useState("B06"),
-    [family, setFamily] = useState("all"),
-    [query, setQuery] = useState(""),
-    [draft, setDraft] = useState<CaseChoice | null>(null),
-    [tab, setTab] = useState<CaseTab>(initialTab),
-    [error, setError] = useState(""),
-    [busy, setBusy] = useState(false),
-    [openingCase, setOpeningCase] = useState<string | null>(null);
+  const [catalog, setCatalog] = useState<Item[]>();
+  const [tab, setTab] = useState<"catalog" | "roles" | "semantic">("catalog");
+  const [family, setFamily] = useState("all");
+  const [query, setQuery] = useState("");
+  const [error, setError] = useState("");
+  const [retry, setRetry] = useState(0);
+  const [compareId, setCompareId] = useState("");
   useEffect(() => {
-    if (!toolsRequested || !directory.rows) return;
     const controller = new AbortController();
-    const { signal } = controller;
-    api<Item>("/v2/capabilities?project_id=" + encodeURIComponent(projectId), { signal })
-      .then((data) => {
-        if (!signal.aborted) {
-          setTools([...(data.tools || []), ...(data.skills || [])]);
-          setToolError("");
-        }
+    // The optional workspace identifies the user's permitted originals, never a set of definitions.
+    const scope = projectId
+      ? "?project_id=" + encodeURIComponent(projectId)
+      : "";
+    setError("");
+    api<Item[]>("/v2/casework/catalog" + scope, { signal: controller.signal })
+      .then((rows) => {
+        if (!controller.signal.aborted) setCatalog(rows);
       })
       .catch((e) => {
-        if (!signal.aborted) setToolError(e.message);
+        if (!controller.signal.aborted) setError(e.message);
       });
     return () => controller.abort();
-  }, [projectId, toolsRequested, directory.rows]);
+  }, [projectId, retry]);
+  const list = catalog || [];
   const needle = query.trim().toLowerCase();
-  const matches = catalog.filter(
+  const matches = list.filter(
     (p) =>
       (family === "all" || p.id[0] === family) &&
-      [
-        p.id,
-        p.title,
-        ...(p.inputs || []),
-        ...(p.outputs || []),
-        ...(p.role_contract?.grants || []),
-        p.role_contract?.operation,
-      ]
-        .filter(Boolean)
+      [p.id, p.title, p.case_request.goal, ...p.inputs, ...p.outputs]
         .join(" ")
         .toLowerCase()
         .includes(needle),
   );
-  const installed = catalog.length > 0 && catalog.every((c) => c.installed);
-  const boundCount = catalog.filter(
-    (p) => p.installed && p.project_tools_current,
-  ).length;
-  const grantTotal = catalog.reduce(
-    (sum, p) =>
-      sum +
-      (Array.isArray(p.role_contract?.grants)
-        ? p.role_contract.grants.length
-        : 0),
-    0,
-  );
-  const needsUpgrade = catalog.some(
-    (c) => c.installed && c.project_tools_current === false,
-  );
-  async function provision(upgrade: boolean, caseId?: string) {
-    setBusy(true);
-    const params = new URLSearchParams({ project_id: projectId });
-    if (caseId) params.set("case_id", caseId);
-    try {
-      await mutate(
-        () =>
-          post(
-            `/v2/casework/${upgrade ? "upgrade" : "install"}?${params}`,
-          ),
-        caseId
-          ? undefined
-          : upgrade
-            ? "新版用例岗位与流程已发布，后续任务可使用新版本"
-            : "本项目用例岗位与流程已发布",
-      );
-      directory.refresh();
-      setError("");
-      return true;
-    } catch (e) {
-      setError((e as Error).message);
-      return false;
-    } finally {
-      setBusy(false);
-    }
-  }
-  const samples = verifiedCaseSamples(projectId, tasks, assets);
-  async function openCase(item: Item) {
-    if (!item.project_tools_current) {
-      setOpeningCase(item.id);
-      const ready = await provision(true, item.id);
-      setOpeningCase(null);
-      if (!ready) return;
-    }
-    setDraft({ id: item.id, title: item.title });
-  }
   return (
     <>
       <SectionTitle
-        eyebrow="场景分析"
+        eyebrow="SCENARIOS"
         title="场景分析"
-        description="按业务问题选择分析流程。资料、专业计算和独立审核都有版本及运行记录。发布会将用例岗位与流程绑定到本项目，不会下载外部内容。"
-        actions={
-          canEdit &&
-          (needsUpgrade || (!publishedEdition && !installed)) && (
-            <button
-              disabled={busy || !catalog.length}
-              onClick={() => provision(needsUpgrade)}
-            >
-              <Users size={16} />
-              {needsUpgrade
-                ? "发布并更新用例岗位与流程"
-                : "发布本项目用例岗位与流程"}
-            </button>
-          )
-        }
+        description="场景与智能体全系统共用。选择场景后可修改任务要求，提交前不会开始执行。"
       />
-      {needsUpgrade && (
-        <p className="warning">
-          打开用例时会尝试更新旧版内置流程，历史版本和任务记录会保留。
-        </p>
-      )}
       <div className="segmented">
         <button
           className={tab === "catalog" ? "selected" : ""}
@@ -215,248 +84,179 @@ export default function Casework({
           onClick={() => setTab("catalog")}
         >
           <Layers3 size={16} />
-          用例任务目录
+          场景目录
         </button>
         <button
           className={tab === "roles" ? "selected" : ""}
           aria-pressed={tab === "roles"}
-          onClick={() => { setToolsRequested(true); setTab("roles"); }}
+          onClick={() => setTab("roles")}
         >
           <Users size={16} />
-          用例岗位对照
+          对比场景
         </button>
-        {canEdit && !offline && (
+        {canSubmit && !offline && (
           <button
             className={tab === "semantic" ? "selected" : ""}
             aria-pressed={tab === "semantic"}
             onClick={() => setTab("semantic")}
           >
-            公开资料语义取证
+            核对公开资料
           </button>
         )}
       </div>
-      {(error || directory.error || toolError) && (
-        <p className="warning" role="alert">
-          {error || directory.error || toolError}
-        </p>
-      )}
-      {tab === "catalog" ? (
+      {tab === "semantic" ? (
+        <SemanticEvidence {...{ projectId, assets, tasks, offline, onTask }} />
+      ) : error ? (
+        <ErrorLine>
+          {error}{" "}
+          <button onClick={() => setRetry((n) => n + 1)}>重新读取</button>
+        </ErrorLine>
+      ) : !catalog ? (
+        <p role="status">正在读取场景…</p>
+      ) : tab === "roles" ? (
+        <CaseRoleComparison
+          catalog={list}
+          agents={agents}
+          initial={compareId}
+        />
+      ) : (
         <>
-          <div className="cc-hero">
-            <h2>用例任务目录</h2>
-            <p>
-              按业务问题选择分析流程 · {catalog.length} 项真实用例 ·{" "}
-              {catalogLoaded
-                ? `${boundCount} 项已发布并绑定工具`
-                : "正在读取目录"}
-            </p>
-            <div className="cc-metrics">
-              <div>
-                <span>用例总数</span>
-                <strong>
-                  {catalog.length}
-                  <em>项</em>
-                </strong>
-              </div>
-              <div>
-                <span>业务分类</span>
-                <strong>
-                  {Object.keys(families).length}
-                  <em>类</em>
-                </strong>
-              </div>
-              <div>
-                <span>已发布绑定</span>
-                <strong>
-                  {catalogLoaded ? boundCount : "…"}
-                  <em>项</em>
-                </strong>
-              </div>
-              <div>
-                <span>{publishedEdition ? "随包原件" : "岗位工具授权"}</span>
-                <strong>
-                  {catalogLoaded ? publishedEdition ? catalog.reduce((n, p) => n + p.inputs.length, 0) : grantTotal : "…"}
-                  <em>{publishedEdition ? "份" : "项"}</em>
-                </strong>
-              </div>
-            </div>
-          </div>
           <div className="cc-filters">
-            {Object.entries({ all: "全部用例", ...families }).map(([k, v]) => (
-              <button
-                key={k}
-                aria-pressed={family === k}
-                className={`cc-chip ${family === k ? "on" : ""}`}
-                onClick={() => setFamily(k)}
-              >
-                {v}
-                <i>
-                  {k === "all"
-                    ? catalog.length
-                    : catalog.filter((p) => p.id[0] === k).length}
-                </i>
-              </button>
-            ))}
+            {Object.entries({ all: "全部场景", ...families }).map(
+              ([id, name]) => (
+                <button
+                  key={id}
+                  onClick={() => setFamily(id)}
+                  aria-pressed={family === id}
+                  className={"cc-chip" + (family === id ? " on" : "")}
+                >
+                  {name}{" "}
+                  <i>
+                    {id === "all"
+                      ? list.length
+                      : list.filter((p) => p.id.startsWith(id)).length}
+                  </i>
+                </button>
+              ),
+            )}
             <label className="cc-search">
-              <Search size={15} />
+              <Search size={16} />
               <input
+                aria-label="搜索场景"
                 type="search"
+                placeholder="按场景、资料或结果查找"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="编号、用例岗位名称、工具或所需材料"
               />
             </label>
           </div>
-          {catalogLoaded && (
-            <p className="cc-count" aria-live="polite">
-              <b>{matches.length}</b> 项符合当前条件 · 目录共 {catalog.length} 项
-            </p>
-          )}
-          {!catalogLoaded && !directory.error && (
-            <p role="status">正在读取项目用例目录…</p>
-          )}
-          {catalogLoaded && matches.length === 0 && (
+          {!matches.length && (
             <Empty
-              title="没有符合条件的用例"
-              description="可切换类别或修改搜索内容。"
+              title="没有匹配的场景"
+              description="试试其他关键词或分类。"
+              action={
+                <button
+                  onClick={() => {
+                    setQuery("");
+                    setFamily("all");
+                  }}
+                >
+                  清除筛选
+                </button>
+              }
             />
           )}
           <div className="cc-grid">
-            {matches.map((p) => {
-              const rc = p.role_contract;
-              const bound = !!p.project_tools_current;
-              const grants = Array.isArray(rc?.grants) ? rc.grants.length : 0;
-              const shared = Array.isArray(rc?.shared_cases)
-                ? rc.shared_cases.length
-                : 0;
-              const specialists = Array.isArray(p.specialists)
-                ? p.specialists
-                : [];
+            {matches.map((item) => {
+              const status = scenarioStatus(item);
+              const agent = caseRoleAgent(agents, item.id, "analyze");
               return (
                 <article
-                  key={p.id}
-                  className={`cc-card cc-${String(p.id[0]).toLowerCase()}`}
+                  key={item.id}
+                  className={"cc-card cc-" + item.id[0].toLowerCase()}
                 >
-                  <div className="cc-watermark">{p.id}</div>
                   <div className="cc-kicker">
                     <span>
-                      {p.id} · {families[p.id[0]] || "其他"}
+                      {item.id} · {families[item.id[0]]}
                     </span>
-                    <span className={`cc-state ${bound ? "" : "warn"}`}>
+                    <span className={"cc-state" + (status ? " warn" : "")}>
                       <i />
-                      {bound ? "已绑定" : "待发布绑定"}
+                      {status || "已配备原件"}
                     </span>
                   </div>
-                  <h3>{p.title}</h3>
-                  <ul className="cc-list">
-                    {(p.inputs || []).slice(0, 2).map((x: string, i: number) => (
-                      <li key={i}>{x}</li>
-                    ))}
-                  </ul>
-                  <div className="cc-rule" />
-                  <div className="cc-facts">
-                    <span className="cc-fact">
-                      <i />
-                      {p.edition ? `${p.inputs.length} 份原件` : `${grants} 项工具`}
-                    </span>
-                    <span className="cc-fact">
-                      <i />
-                      {p.edition ? "模型调用" : shared > 1 ? `${shared} 例共用` : "专用算法"}
-                    </span>
-                    <span className="cc-fact">
-                      <i />
-                      {specialists[1] || "来源审查"}
-                    </span>
-                  </div>
+                  <h3>{item.title}</h3>
+                  <p className="cc-result">{item.outputs.join("、")}</p>
                   <div className="cc-cta">
-                    {canEdit && !p.edition && !offline && samples.has(p.id) && (
-                      <button
-                        className="cc-ghost"
-                        disabled={!p.installed || busy}
-                        onClick={() => openCase(p)}
-                      >
-                        使用已验证样本
-                      </button>
-                    )}
-                    {canEdit && (
-                      <button
-                        className="cc-primary"
-                        disabled={!p.installed || busy}
-                        onClick={() => openCase(p)}
-                      >
-                        {openingCase === p.id
-                          ? "正在更新流程…"
-                          : "创建用例任务"}
-                        <ArrowRight size={14} />
-                      </button>
+                    {canSubmit && (
+                      <>
+                        {!status && (
+                          <button
+                            className="cc-primary"
+                            onClick={() => onUse(item, true)}
+                          >
+                            用配套原件新建 <ArrowRight size={14} />
+                          </button>
+                        )}
+                        <button
+                          className={status ? "cc-primary" : "cc-ghost"}
+                          onClick={() => onUse(item, false)}
+                        >
+                          用自己的资料新建
+                        </button>
+                      </>
                     )}
                     <button
                       className="cc-ghost"
                       onClick={() => {
-                        setCompareId(p.id);
-                        setToolsRequested(true);
+                        setCompareId(item.id);
                         setTab("roles");
                       }}
                     >
-                      岗位对照
+                      对比
                     </button>
                   </div>
                   <div className="cc-details">
                     <details>
-                      <summary>输入字段与交付契约</summary>
-                      {(p.record_fields || []).length > 0 && (
-                        <p>{(p.record_fields || []).join("、")}</p>
-                      )}
-                      <p>交付字段：{(p.outputs || []).join("、")}</p>
-                      {rc && (
-                        <p className="cc-tech">
-                          主算法：<code>{rc.operation}</code>
+                      <summary>
+                        任务目标和所需资料（{item.inputs.length} 份）
+                      </summary>
+                      <p>{item.case_request.goal}</p>
+                      <ul>
+                        {item.inputs.map((name: string) => (
+                          <li key={name}>{name}</li>
+                        ))}
+                      </ul>
+                      <p>{item.scope_note}</p>
+                      {status && (
+                        <p>
+                          使用自己的资料时只沿用目标和交付要求，系统会根据实际资料重新规划步骤。
                         </p>
                       )}
                     </details>
-                    {rc && (
-                      <CaseRoleDetails role={rc} tools={tools} agents={agents} caseId={p.id}
-                        onOpen={() => setToolsRequested(true)} />
-                    )}
+                    <div className="cc-links">
+                      {agent && (
+                        <button
+                          className="link-button"
+                          onClick={() => onAgent(agent.id)}
+                        >
+                          查看智能体
+                        </button>
+                      )}
+                      {item.published && (
+                        <button
+                          className="link-button"
+                          onClick={() => onWorkflow(item.workflow_id)}
+                        >
+                          查看流程
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </article>
               );
             })}
           </div>
         </>
-      ) : tab === "roles" ? (
-        <CaseRoleComparison
-          catalog={catalog}
-          tools={tools}
-          agents={agents}
-          initial={compareId}
-        />
-      ) : tab === "semantic" ? (
-        <SemanticEvidence
-          projectId={projectId}
-          assets={assets}
-          tasks={tasks}
-          offline={offline}
-          onTask={onTask}
-        />
-      ) : null}
-      {draft && (
-        <TaskForm
-          caseProfiles={catalog}
-          taskCapabilities={capabilities}
-          projectId={projectId}
-          assets={assets}
-          workflows={workflows}
-          mutate={mutate}
-          onClose={() => setDraft(null)}
-          demoCase={publishedEdition ? undefined : draft}
-          initial={publishedEdition ? editionDraft(catalog.find((p) => p.id === draft.id)!) : undefined}
-          offline={offline}
-          afterCreate={(t) => {
-            setDraft(null);
-            onTask(t.id);
-          }}
-        />
       )}
     </>
   );

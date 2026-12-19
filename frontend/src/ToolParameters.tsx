@@ -7,7 +7,7 @@ import type { Item } from "./types";
 export function ParameterSummary({ parameters = {} }: { parameters?: Item }) {
   const names: Record<string, string> = {
     normalize: "规范整理",
-    select: "选择字段",
+    select: "选择列",
     deduplicate: "去除重复记录",
     sort: "排序",
     filter: "筛选",
@@ -16,7 +16,7 @@ export function ParameterSummary({ parameters = {} }: { parameters?: Item }) {
     parameters.operation &&
       `处理方式：${names[parameters.operation] || parameters.operation}`,
     parameters.select_fields?.length &&
-      `保留字段：${parameters.select_fields.join("、")}`,
+      `保留列：${parameters.select_fields.join("、")}`,
     parameters.filter &&
       Object.keys(parameters.filter).length &&
       `筛选：${Object.entries(parameters.filter)
@@ -71,11 +71,13 @@ export default function ToolParameters({
   };
   return (
     <div className="parameter-editor">
-      <HelpNote>
-        {inherited
-          ? "留空时继承智能体参数；只填写本节点需要覆盖的选项。"
-          : "设置复用时的默认处理规则，具体任务会按权限与能力目录校验。"}
-      </HelpNote>
+      {(structured || text) && (
+        <HelpNote>
+          {inherited
+            ? "留空时继承智能体参数；只填写本节点需要覆盖的选项。"
+            : "设置复用时的默认处理规则，具体任务会按权限与能力目录校验。"}
+        </HelpNote>
+      )}
       {error ? (
         <p className="error-line" role="alert">
           {error}
@@ -84,7 +86,7 @@ export default function ToolParameters({
         <>
           {structured && (
             <div className="form-grid">
-              <Field label="结构化处理方式">
+              <Field label="表格处理方式">
                 <select
                   value={params.operation || ""}
                   onChange={(event) =>
@@ -95,13 +97,16 @@ export default function ToolParameters({
                     {inherited ? "继承智能体设置" : "默认：规范整理"}
                   </option>
                   <option value="normalize">规范整理</option>
-                  <option value="select">选择字段</option>
+                  <option value="select">选择列</option>
                   <option value="deduplicate">去除重复记录</option>
                   <option value="sort">排序</option>
                   <option value="filter">筛选</option>
                 </select>
               </Field>
-              <Field label="保留字段" hint="逗号分隔；留空保留全部字段。">
+              <Field
+                label="保留列"
+                hint="填写列名，用逗号分隔。留空保留全部列。"
+              >
                 <input
                   value={fields}
                   placeholder="name, amount"
@@ -114,7 +119,7 @@ export default function ToolParameters({
                   }
                 />
               </Field>
-              <Field label="排序字段" hint="按 JSON 值的字典序排序。">
+              <Field label="排序列" hint="按这一列的文本顺序排列。">
                 <input
                   value={params.sort_by || ""}
                   onChange={(event) =>
@@ -173,7 +178,7 @@ export default function ToolParameters({
           {text && (
             <Field
               label="文本长度上限（字符）"
-              hint="本地来源文本整理有效，允许 100 至 20000；不代表模型输出字数。"
+              hint="仅用于本机摘录，可设为 100 至 20000 字。"
             >
               <input
                 type="number"
@@ -193,7 +198,7 @@ export default function ToolParameters({
         </>
       )}
       <details className="advanced-parameters" open={error ? true : undefined}>
-        <summary>高级参数 JSON · 筛选条件及完整配置</summary>
+        <summary>高级设置（可选）</summary>
         <Field
           label="执行参数 JSON"
           hint='可设置 filter 等值筛选，例如 {"filter":{"status":"active"}}；OCR 可设置 min_confidence（0 至 1）。所有参数受后端白名单校验。'

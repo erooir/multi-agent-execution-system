@@ -504,6 +504,7 @@ def promote(cid, user, repository):
             nodes.append(_replay_node(spec, index, aid))
             spec.update(
                 id=aid,
+                project_id=s.library.LIBRARY_ID,
                 scope="reusable",
                 explicit_workflow_only=False,
                 candidate_id=cid,
@@ -525,7 +526,7 @@ def promote(cid, user, repository):
         wid = "reusable-" + cid.removeprefix("candidate-")
         flow = {
             "id": wid,
-            "project_id": candidate["project_id"],
+            "project_id": s.library.LIBRARY_ID,
             "name": candidate["name"],
             "description": "通过独立开发与留出样本评测的流程",
             "task_type": "autonomous_analysis",

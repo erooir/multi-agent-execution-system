@@ -83,7 +83,9 @@ export function canPreviewSource(
   now = Date.now(),
 ) {
   if (
-    asset.project_id !== version.project_id ||
+    (asset.project_id !== version.project_id &&
+      version.project_id !== "system") ||
+    asset.task_case_id ||
     asset.status !== "active" ||
     !version.modalities?.includes(asset.modality) ||
     (asset.expires_at && !(Date.parse(asset.expires_at) > now))

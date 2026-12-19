@@ -27,7 +27,7 @@ async def test_edition_prepare_records_actual_verification_before_model(
     db, monkeypatch, tmp_path, reported_date, policy
 ):
     project = setup(db, monkeypatch)
-    monkeypatch.setattr(asset_originals, "ROOT", tmp_path)
+    monkeypatch.setattr(asset_originals, "DATA_DIR", tmp_path)
     raw = (
         "program,milestone_date,subject,event\n演示项目,2022-04,演示生产方,Production Certificate\n".encode()
     )
@@ -66,9 +66,9 @@ async def test_edition_prepare_records_actual_verification_before_model(
         "input_refs": [source["id"]],
         "checksums": {source["id"]: source["checksum"]},
     }
-    db.put("projects", {**db.get("projects", project["id"]), "scenario_edition": {"cases": {"T06": case}}})
+    db.put("projects", {**db.get("projects", project["id"]), "case_sources": {"T06": editions.sources(case)}})
     with db.transaction() as tx:
-        editions.provision(tx, project["id"], case)
+        editions.provision(tx, editions.template(case))
     if policy is None:
         freeze = editions.freeze
 

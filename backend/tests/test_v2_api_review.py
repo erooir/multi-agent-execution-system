@@ -52,7 +52,11 @@ def test_bootstrap_scopes_business_queries_and_active_tasks_but_keeps_the_projec
         assert {p["id"] for p in r["projects"]} == {first["id"], second["id"]}
         assert r["current_project_id"] == second["id"] and [t["id"] for t in r["tasks"]] == [two["id"]]
         assert r["stats"]["task_count"] == 1 and r["workers"][0]["active_task_ids"] == [two["id"]]
-        assert all(pid == second["id"] for kind, pid in calls if kind not in {"projects", "workers"})
+        assert all(
+            pid == ("system" if kind in service.library.LIBRARY_KINDS else second["id"])
+            for kind, pid in calls
+            if kind not in {"projects", "workers"}
+        )
         assert (
             client.get("/api/v2/bootstrap", params={"scope": "current"}).json()["current_project_id"]
             == first["id"]
@@ -102,7 +106,8 @@ def test_bootstrap_requires_membership_and_returns_no_business_data_for_unassign
     app.dependency_overrides[auth.get_current_user] = lambda: viewer
     with TestClient(app) as client:
         r = client.get("/api/v2/bootstrap", params={"scope": "current"}).json()
-        assert r["projects"] == [] and r["current_project_id"] is None and not r["agents"] and not r["tasks"]
+        assert r["projects"] == [] and r["current_project_id"] is None and r["agents"] and not r["tasks"]
+        assert {a["project_id"] for a in r["agents"]} == {"system"} and not r["data_assets"]
         db.put("projects", {**first, "members": [viewer["id"]]})
         r = client.get("/api/v2/bootstrap", params={"scope": "current"}).json()
         assert [p["id"] for p in r["projects"]] == [first["id"]] and r["current_project_id"] == first["id"]
@@ -121,15 +126,20 @@ def test_bootstrap_requires_membership_and_returns_no_business_data_for_unassign
 
 
 @pytest.mark.parametrize(
-    "headers,chunks,status",
+    "headers,chunks,status,path",
     [
-        ([(b"content-length", b"99")], [b"a"], 413),
-        ([(b"content-length", b"bad")], [b"a"], 400),
-        ([], [b"abc", b"def"], 413),
-        ([], [b"a", b"b"], 200),
+        ([(b"content-length", b"99")], [b"a"], 413, "/api/v2/task-cases/1"),
+        ([(b"content-length", b"bad")], [b"a"], 400, ""),
+        ([], [b"abc", b"def"], 413, ""),
+        ([], [b"a", b"b"], 200, ""),
+        ([], [b"abc", b"def"], 200, "/api/v2/task-cases/1/materials"),
+        ([(b"content-length", b"13000000")], [b"a"], 200, "/api/v2/task-cases/1/ingest/upload"),
+        ([(b"content-length", b"13000000")], [b"a"], 200, "/api/v2/upstream/data-assets/files"),
+        ([(b"content-length", b"13000000")], [b"a"], 200, "/api/v2/system-assets/import"),
+        ([(b"content-length", b"129000001")], [b"a"], 413, "/api/v2/task-cases/1/materials"),
     ],
 )
-async def test_request_limit_before_parser(headers, chunks, status):
+async def test_request_limit_before_parser(headers, chunks, status, path):
     received, sent = [], []
 
     async def downstream(scope, receive, send):
@@ -153,10 +163,12 @@ async def test_request_limit_before_parser(headers, chunks, status):
         sent.append(message)
 
     await RequestBodyLimitMiddleware(downstream, max_bytes=4)(
-        {"type": "http", "method": "POST", "headers": headers}, receive, send
+        {"type": "http", "method": "POST", "path": path, "headers": headers}, receive, send
     )
     assert sent[0]["status"] == status
     assert received == (chunks if status == 200 else [])
+    if status == 413 and path.endswith("/materials"):
+        assert b"128 MB" in sent[-1]["body"]
 
 
 def test_concurrent_database_cold_start(tmp_path):
@@ -360,10 +372,30 @@ def test_download_missing_file_is_domain_error(db, tmp_path, monkeypatch):
         db,
         file_data=b"Synthetic fixture",
     )
-    from pathlib import Path
-
-    Path(a["content_ref"]).unlink()
+    service.asset_file(a).unlink()
     with TestClient(application()) as client:
         response = client.get(f"/api/v2/data-assets/{a['id']}/content")
     assert response.status_code == 409
     assert response.json()["detail"]["code"] == "input_unavailable"
+
+
+def test_same_upload_format_and_limits_for_tasks_and_projects():
+    from backend.app.platform.asset_originals import file_fields, upload_limit
+
+    assert upload_limit("sample.M4A") == 128_000_000
+    assert file_fields("sample.M4A", b"data")["modality"] == "audio"
+    assert file_fields("video.webm", b"data")["modality"] == "video"
+    assert (
+        file_fields("first.csv", "price\n1€".encode("cp1252"), csv_encoding="windows-1252")["media_type"]
+        == "text/csv;charset=windows-1252"
+    )
+    assert file_fields("large.json", b'{"data":"' + b"a" * 2_000_000 + b'"}')["content"] is None
+    for name, data, code in [
+        ("empty.csv", b"", "input_too_large"),
+        ("bad.geojson", b'{"value":1e9999}', "invalid_json"),
+        ("bad.json", b"[NaN]", "invalid_json"),
+        ("photo.webp", b"not-an-image", "invalid_media"),
+    ]:
+        with pytest.raises(service.DomainError) as failed:
+            file_fields(name, data)
+        assert failed.value.code == code

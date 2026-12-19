@@ -1,9 +1,10 @@
-"""Project-owned capability import, discovery, publication and revocation."""
+"""Platform capability import, discovery, publication and revocation."""
 
 from __future__ import annotations
 
 import io
 import json
+import re
 import tempfile
 import uuid
 import zipfile
@@ -14,8 +15,10 @@ from agno.skills.errors import SkillValidationError
 from jsonschema.exceptions import SchemaError
 from jsonschema.validators import validator_for
 
+from . import library
 from .db import TERMINAL, now
-from .service import DomainError, audit, fail, project_access, required
+from .db_schema import LIBRARY_ID
+from .service import DomainError, audit, fail, required
 from .tool_registry import RUNTIME_CONTRACT_VERSION, digest
 
 
@@ -49,13 +52,21 @@ def parse_skill_package(package: bytes):
         entries = [item for item in archive.infolist() if not item.is_dir()]
         if not entries or len(entries) > 50:
             fail("skill_package_invalid", "Skill 包文件数必须为1至50", 422)
+        if sum(entry.file_size for entry in entries) > 10_000_000:
+            fail("skill_package_too_large", "技能包解压后不能超过 10 MB", 413)
         normalized = {}
         for entry in entries:
             if entry.file_size > 1_000_000 or (entry.external_attr >> 16) & 0o170000 == 0o120000:
                 fail("skill_package_not_allowed", "Skill 包含超限文件或符号链接", 422)
             name = entry.filename.replace("\\", "/")
             path = PurePosixPath(name)
-            if path.is_absolute() or ".." in path.parts or not name:
+            if (
+                path.is_absolute()
+                or ".." in path.parts
+                or ":" in name
+                or not name
+                or any(p.rstrip(" .") != p for p in path.parts)
+            ):
                 fail("skill_path_blocked", "Skill 包含不安全路径", 422)
             normalized_name = "/".join(path.parts)
             key = normalized_name.casefold()
@@ -87,9 +98,12 @@ def parse_skill_package(package: bytes):
             loaded = LocalSkills(str(target), validate=False).load()
             if len(loaded) != 1:
                 raise ValueError("skill_count")
-            target.rename(target.with_name(loaded[0].name))
+            if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", loaded[0].name or ""):
+                raise ValueError("skill_name")
+            if loaded[0].name != target.name:
+                target.rename(target.with_name(loaded[0].name))
             skill = LocalSkills(temporary, validate=True).load()[0]
-        except (SkillValidationError, ValueError, OSError):
+        except (SkillValidationError, ValueError, OSError, IndexError, TypeError):
             fail("skill_metadata_invalid", "SKILL.md 不符合 Agno Agent Skills 规范", 422)
         files = {
             str(path.relative_to(skill.source_path)).replace("\\", "/"): path.read_text(encoding="utf-8")
@@ -111,13 +125,13 @@ def parse_skill_package(package: bytes):
 
 
 def _new_definition(body, user, repository, kind, spec, extra=None):
-    project_access(body["project_id"], user, True, repository)
+    library.access(user, write=True)
     with repository.transaction() as tx:
         record = tx.put(
             "capability_definitions",
             {
                 "id": uuid.uuid4().hex,
-                "project_id": body["project_id"],
+                "project_id": LIBRARY_ID,
                 "kind": kind,
                 "name": body["name"],
                 "description": body.get("description", ""),
@@ -133,11 +147,9 @@ def _new_definition(body, user, repository, kind, spec, extra=None):
         return record
 
 
-def import_skill(package, project_id, user, repository):
+def import_skill(package, user, repository):
     parsed = parse_skill_package(package)
-    return _new_definition(
-        {"project_id": project_id, **parsed}, user, repository, "skill", parsed["spec"], parsed
-    )
+    return _new_definition(parsed, user, repository, "skill", parsed["spec"], parsed)
 
 
 def create_http_tool(body, user, repository):
@@ -274,22 +286,28 @@ def action(definition_id, action_name, user, repository):
         elif action_name == "revoke" and status != "destroyed":
             definition.update(status="revoked", revoked_at=now())
         elif action_name == "destroy" and status != "destroyed":
-            agents = tx.list("agents", definition["project_id"])
+            scope = None if definition["project_id"] == LIBRARY_ID else definition["project_id"]
+            agents = tx.list("agents", scope)
             referenced = any(
                 agent.get("status") != "destroyed"
                 and (
                     any(
                         ref["tool_id"] == definition_id or ref["tool_id"].startswith(f"mcp.{definition_id}.")
                         for ref in agent.get("tool_refs", [])
+                        + agent.get("pending_definition", {}).get("tool_refs", [])
                     )
-                    or any(ref["skill_id"] == definition_id for ref in agent.get("skill_refs", []))
+                    or any(
+                        ref["skill_id"] == definition_id
+                        for ref in agent.get("skill_refs", [])
+                        + agent.get("pending_definition", {}).get("skill_refs", [])
+                    )
                 )
                 for agent in agents
             )
             active = any(
                 task["status"] not in TERMINAL
                 and definition_id in json.dumps(task.get("snapshot", {}).get("agents", []))
-                for task in tx.list("tasks", definition["project_id"])
+                for task in tx.list("tasks", scope)
             )
             if referenced or active:
                 fail("reference_protected", "能力仍被 Agent 或运行任务引用", 409)

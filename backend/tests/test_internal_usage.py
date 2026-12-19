@@ -26,6 +26,7 @@ def test_internal_meter_records_tokens_without_paid_schema(tmp_path):
 def test_gateway_selects_internal_store_without_touching_history(tmp_path, monkeypatch):
     history = tmp_path / "missing-history.sqlite3"
     monkeypatch.setattr(module, "BUDGET_LEDGER_PATH", history)
+    monkeypatch.setenv("HANGZHI_MODEL_ROUTE", "intranet")
     monkeypatch.setenv("HANGZHI_UPSTREAM_MODEL_URL", "http://127.0.0.1:8001/v1")
     monkeypatch.setenv("HANGZHI_UPSTREAM_MODEL_ID", "local-model")
     monkeypatch.setenv("HANGZHI_UPSTREAM_BILLING", "internal_zero")
@@ -36,6 +37,6 @@ def test_gateway_selects_internal_store_without_touching_history(tmp_path, monke
     assert not history.exists()
     for name in ("MODEL_URL", "MODEL_ID", "BILLING", "API_KEY"):
         monkeypatch.delenv("HANGZHI_UPSTREAM_" + name, raising=False)
-    with pytest.raises(RuntimeError, match="ledger_missing"):
-        _ = module.ModelGateway().ledger
-    assert not history.exists()
+    monkeypatch.delenv("HANGZHI_MODEL_ROUTE")
+    assert module.ModelGateway().ledger.budget()["request_count"] == 0
+    assert history.is_file()

@@ -1,4 +1,4 @@
-"""Publish a project case catalog and immutable extracts of operator-approved public originals."""
+"""Register licensed public scenario materials once for this installation. No workspace inputs."""
 
 import argparse
 import hashlib
@@ -73,7 +73,8 @@ def outline(folder):
     return result
 
 
-def prepare(pid, case, folder, pack_file, attachments_dir):
+def prepare(case, folder, pack_file, attachments_dir):
+    pid = s.library.LIBRARY_ID
     pack = json.loads(pack_file.read_text(encoding="utf-8-sig"))
     if case["title"].replace(" ", "") != pack["title"].replace(" ", "") or case["id"] != pack["case_id"]:
         raise ValueError("新包编号或标题与清单不符 " + case["id"])
@@ -135,6 +136,7 @@ def prepare(pid, case, folder, pack_file, attachments_dir):
                 "classification": "public",
                 "status": "active",
                 "case_library_role": "primary",
+                "system_scenario": case["id"],
                 "received_at": now(),
                 "retention_days": 365,
                 "expires_at": (datetime.now(UTC) + timedelta(days=365)).isoformat(),
@@ -152,40 +154,25 @@ def prepare(pid, case, folder, pack_file, attachments_dir):
     return profile, assets
 
 
-def archive_replaced_assets(tx, pid, catalog):
-    current = {ref for case in catalog.values() for ref in case.get("input_refs", [])}
-    for asset in tx.list("data_assets", pid):
-        name = asset["name"]
-        source = (asset.get("source_id") or "").split(":", 2)
-        if len(source) != 3 or source[0] != "published" or source[2] != name:
-            continue
-        published_id = s.digest([pid, source[1], name, asset.get("source_version"), asset.get("checksum")])[
-            :32
-        ]
-        if asset["id"] != published_id:
-            continue
-        role = "primary" if published_id in current else "supplementary"
-        if asset.get("case_library_role") != role:
-            tx.put("data_assets", {**asset, "case_library_role": role})
-
-
-def publish(pid, user, directory, updates):
+def publish(user, updates, repository=None):
     if user.get("role") != "admin":
-        raise ValueError("仅管理员可以发布原件目录")
-    with s.repo.transaction() as tx:
-        s.project_access(pid, user, True, tx)
-        project = tx.get("projects", pid, for_update=True)
-        previous = (project.get("scenario_edition") or {}).get("cases", {})
-        catalog = {
-            k: previous[k]
-            if k in previous
-            and previous[k]["title"] == case["title"]
-            and previous[k]["files"] == case["files"]
-            else case
-            for k, case in directory.items()
-        }
+        raise ValueError("仅管理员可以发布系统场景资料")
+    repository = repository or s.repo
+    changed = []
+    with repository.transaction() as tx:
+        tx.lock_project_initialization()
         for profile, assets in updates:
+            code = profile["id"]
+            if editions.template(profile) != editions.catalog().get(code):
+                raise ValueError(f"场景 {code} 与当前版本的任务说明不一致")
+            if set(profile["input_refs"]) != {a["id"] for a in assets} or not assets:
+                raise ValueError(f"场景 {code} 缺少资料")
             for asset in assets:
+                if (
+                    not s.library.scenario_source(asset, code)
+                    or profile["checksums"][asset["id"]] != asset["checksum"]
+                ):
+                    raise ValueError("仅可登记核验过的系统公开资料")
                 stored = tx.get("data_assets", asset["id"])
                 if stored:
                     s.verify_frozen_asset(asset, stored)
@@ -193,20 +180,34 @@ def publish(pid, user, directory, updates):
                         raise ValueError("原件登记冲突")
                 else:
                     tx.put("data_assets", asset)
-            editions.provision(tx, pid, profile)
-            catalog[profile["id"]] = profile
-        archive_replaced_assets(tx, pid, catalog)
-        edition = {"format": editions.EDITION, "cases": catalog}
-        if project.get("scenario_edition") != edition:
-            tx.put("projects", {**project, "scenario_edition": edition})
-            s.audit(
-                tx,
-                pid,
-                "casework.edition_published",
-                pid,
-                user,
-                {"cases": len(catalog), "updated": [p["id"] for p, _ in updates]},
-            )
+            if any(editions.provision(tx, profile).values()):
+                changed.append(code)
+        if changed:
+            s.audit(tx, s.library.LIBRARY_ID, "casework.sources_published", "*", user, {"updated": changed})
+    return changed
+
+
+def prepare_catalog(package, prepared, selected=None):
+    cases = outline(package)
+    for code in dict.fromkeys(selected or editions.catalog()):
+        if code not in editions.catalog() or code not in cases:
+            raise ValueError(f"未知场景编号 {code}")
+        group = {"B": "archive/artifacts", "T": "tech", "G": "geo"}[code[0]]
+        yield prepare(cases[code], package, prepared / (code + ".json"), prepared.parent / group / code)
+
+
+def session_admin(client):
+    from fastapi import HTTPException
+
+    from backend.app.auth import session_user
+
+    try:
+        user = session_user(client.cookies.get("workbench_session", ""))
+    except HTTPException:
+        raise ValueError("当前命令与登录服务使用的身份库不一致，请核对数据库地址和运行目录。") from None
+    if user.get("role") != "admin":
+        raise ValueError("需要系统场景发布权限")
+    return user
 
 
 if __name__ == "__main__":
@@ -215,14 +216,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--package", type=Path, required=True)
     parser.add_argument("--prepared", type=Path, required=True)
-    parser.add_argument("--project", required=True, action="append")
     parser.add_argument("--api", required=True)
     parser.add_argument("--login-file", type=Path, required=True)
-    parser.add_argument("--case", action="append", required=True)
+    parser.add_argument("--case", action="append", help="按编号选择场景，默认登记全部 30 个场景")
     args = parser.parse_args()
     if not re.fullmatch(r"http://127\.0\.0\.1:\d{1,5}", args.api):
         raise ValueError("仅支持本机部署")
-    cases = outline(args.package)
     with httpx.Client(base_url=args.api, trust_env=False, timeout=120) as client:
         login = json.loads(args.login_file.read_text(encoding="utf-8-sig"))
         while True:
@@ -232,24 +231,9 @@ if __name__ == "__main__":
                 break
             time.sleep(max(1, int(response.headers.get("retry-after", 60))))
         try:
-            user = client.get("/api/auth/me").raise_for_status().json()
-            if user.get("role") != "admin":
-                raise ValueError("需要项目目录发布权限")
-            for pid in args.project:
-                s.project_access(pid, user, True)
-                updates = []
-                for code in args.case:
-                    group = {"B": "archive/artifacts", "T": "tech", "G": "geo"}[code[0]]
-                    updates.append(
-                        prepare(
-                            pid,
-                            cases[code],
-                            args.package,
-                            args.prepared / (code + ".json"),
-                            args.prepared.parent / group / code,
-                        )
-                    )
-                publish(pid, user, cases, updates)
+            session_admin(client)
+            updates = list(prepare_catalog(args.package, args.prepared, args.case))
+            changed = publish(session_admin(client), updates)
         finally:
             client.post("/api/auth/logout")
-    print("Published", args.case, "to", args.project)
+    print(f"已核对 {len(updates)} 个场景，更新 {len(changed)} 个，全平台生效。")

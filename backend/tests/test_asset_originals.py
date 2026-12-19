@@ -21,7 +21,7 @@ db = fixtures.db
 
 @pytest.fixture
 def source(db, tmp_path, monkeypatch):
-    monkeypatch.setattr(originals, "ROOT", tmp_path / "deployment")
+    monkeypatch.setattr(originals, "DATA_DIR", tmp_path / "deployment")
     row = asset(db, project(db))
     payload = b"sample,2025\n" * 150_000
     checksum = hashlib.sha256(payload).hexdigest()
@@ -279,3 +279,65 @@ def test_project_directory_link_is_rejected(db, source):
     with pytest.raises(service.DomainError) as invalid:
         originals.attach_original(row["id"], meta, ADMIN, db)
     assert invalid.value.code == "invalid_storage_ref"
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_deployment_move_preserves_uploads_and_frozen_records(db, tmp_path, monkeypatch, legacy):
+    from backend.app.platform import runtime
+    from scripts.dm_business_migration import _check_asset
+
+    p = project(db)
+    home = tmp_path / "new-deployment" / "platform-assets"
+    monkeypatch.setattr(service, "ASSET_DIR", home)
+    raw = b"synthetic upload"
+    item = service.create_asset(
+        {
+            "project_id": p["id"],
+            "name": "test.txt",
+            "modality": "text",
+            "content": raw.decode(),
+            "source_id": "fixture",
+            "provenance": "fixture",
+            "media_type": "text/plain",
+        },
+        ADMIN,
+        db,
+        file_data=raw,
+        original_filename="test.txt",
+    )
+    assert item["content_ref"] == item["id"]
+    if legacy:
+        item["content_ref"] = "D:\\previous-install\\.local\\platform-assets\\" + item["id"]
+        db.put("data_assets", item)
+    home.rename(tmp_path / "moved")
+    monkeypatch.setattr(service, "ASSET_DIR", tmp_path / "moved")
+    service.verify_frozen_asset(item, db.get("data_assets", item["id"]))
+    assert runtime._asset_bytes(item) == raw
+    _check_asset(item, service.ASSET_DIR)
+    with TestClient(application()) as client:
+        for suffix in ("content", "original"):
+            response = client.get(f"/api/v2/data-assets/{item['id']}/{suffix}")
+            assert response.status_code == 200, response.text
+            assert response.content == raw
+    for bad in ("/outside/" + item["id"], "../platform-assets/" + item["id"], "f" * 32):
+        with pytest.raises(service.DomainError, match="引用"):
+            service.read_upload({**item, "content_ref": bad})
+    path = service.asset_file(item)
+    path.write_bytes(b"modified")
+    with pytest.raises(runtime.TaskFailure, match="完整性"):
+        runtime._asset_bytes(item)
+    with pytest.raises(ValueError, match="校验"):
+        _check_asset(item, service.ASSET_DIR)
+    service.delete_project(p["id"], ADMIN, db)
+    assert not path.exists()
+
+
+def test_delete_project_removes_only_private_original(db, source):
+    row, metadata, path = source
+    originals.attach_original(row["id"], metadata, ADMIN, db)
+    public = originals.original_path(service.library.LIBRARY_ID, metadata["sha256"])
+    public.parent.mkdir(parents=True, exist_ok=True)
+    public.write_bytes(path.read_bytes())
+    service.delete_project(row["project_id"], ADMIN, db)
+    assert not path.exists()
+    assert public.is_file()

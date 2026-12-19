@@ -27,15 +27,40 @@ test("真实资产编排：定义表单、不可变版本差异、可视化依�
   await dialog
     .getByLabel("职责说明", { exact: true })
     .fill("整理合成表格并清除重复记录。");
+  const strategy = dialog
+    .locator("select")
+    .filter({ has: page.locator('option[value="tool_agent"]') });
+  await expect(strategy.locator("option[value=tool_agent]")).toBeEnabled();
+  await strategy.selectOption("tool_agent");
   await dialog
-    .getByRole("combobox", { name: "结构化处理方式", exact: true })
+    .locator(".agent-form-tools input[type=checkbox]")
+    .first()
+    .check();
+  await expect(dialog.getByText(/扩展工具与技能/)).toContainText(
+    "已选 1 个工具",
+  );
+  await strategy.selectOption("fixed");
+  await expect(dialog.getByText(/扩展工具与技能/)).toContainText(
+    "已选 0 个工具",
+  );
+  await dialog
+    .getByRole("checkbox", { name: "结构化数据整理", exact: true })
+    .check();
+  await dialog
+    .getByRole("checkbox", { name: "文本分析", exact: true })
+    .uncheck();
+  await expect(dialog.getByText(/使用范围与处理设置/)).toContainText(
+    "本地处理",
+  );
+  await dialog
+    .getByRole("combobox", { name: "表格处理方式", exact: true })
     .selectOption("deduplicate");
-  await dialog.getByLabel(/^排序字段/).fill("name");
+  await dialog.getByLabel(/^排序列/).fill("name");
   const agentSaved = page.waitForResponse(
     (r) =>
       r.request().method() === "POST" && r.url().endsWith("/api/v2/agents"),
   );
-  await dialog.getByRole("button", { name: "确认添加", exact: true }).click();
+  await dialog.getByRole("button", { name: "保存定义", exact: true }).click();
   expect((await agentSaved).ok()).toBeTruthy();
   await expect(dialog).not.toBeVisible({ timeout: 15000 });
   await page
@@ -90,6 +115,7 @@ test("真实资产编排：定义表单、不可变版本差异、可视化依�
   await workspacePage(page, "工作流");
   await page.getByRole("button", { name: "创建流程", exact: true }).click();
   dialog = page.getByRole("dialog", { name: "创建复用流程", exact: true });
+  await dialog.getByLabel("任务类型").selectOption("structured_transform");
   await dialog.getByLabel("流程名称", { exact: true }).fill(`${name}-双节点`);
   await dialog
     .getByRole("combobox", { name: "添加智能体节点", exact: true })
@@ -176,7 +202,8 @@ test("真实资产编排：定义表单、不可变版本差异、可视化依�
   expect(workflow.nodes[1].depends_on).toEqual([workflow.nodes[0].id]);
   expect(workflow.nodes[0].depends_on).toEqual([]);
   await page
-    .getByRole("row").filter({ hasText: `${name}-双节点` })
+    .getByRole("row")
+    .filter({ hasText: `${name}-双节点` })
     .getByRole("button", { name: "查看流程", exact: true })
     .click();
   details = page.getByRole("dialog", { name: `${name}-双节点`, exact: true });

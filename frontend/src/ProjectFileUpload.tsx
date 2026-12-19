@@ -1,42 +1,9 @@
 import { useRef, useState } from "react";
 import { Upload } from "lucide-react";
 import { api } from "./api";
-import { randomId } from "./domain";
+import { randomId, uploadAccept, uploadIssue } from "./domain";
 import type { Item, Mutation } from "./types";
 import { Field, FormModal } from "./ui";
-
-const mediaExtensions = [
-  ".mp3",
-  ".mp4",
-  ".wav",
-  ".flac",
-  ".mov",
-  ".webm",
-  ".m4a",
-  ".ogg",
-];
-const extensions = [
-  ".txt",
-  ".md",
-  ".csv",
-  ".json",
-  ".jsonl",
-  ".pdf",
-  ".docx",
-  ".xlsx",
-  ".geojson",
-  ".srt",
-  ".vtt",
-  ".png",
-  ".jpg",
-  ".jpeg",
-  ".gif",
-  ".webp",
-  ".bmp",
-  ".tif",
-  ".tiff",
-  ...mediaExtensions,
-];
 
 type Props = {
   projectId: string;
@@ -70,11 +37,8 @@ function UploadForm({
     const field = input.current;
     const file = field?.files?.[0];
     if (!field?.form || !file) throw new Error("请选择本地文件");
-    if (!extensions.includes(extension)) throw new Error("此文件格式暂不支持");
-    const maxMB = mediaExtensions.includes(extension) ? 128 : 10;
-    if (!file.size || file.size > maxMB * 1_000_000) {
-      throw new Error(`请选择非空文件，此类型文件上限为 ${maxMB} MB`);
-    }
+    const issue = uploadIssue([file]);
+    if (issue) throw new Error(issue);
     const body = new FormData(field.form);
     body.set("project_id", projectId);
     body.set("name", String(body.get("name") || "").trim());
@@ -108,14 +72,14 @@ function UploadForm({
     >
       <Field
         label="本地文件"
-        hint="PDF、DOCX、XLSX 等普通文件上限 10 MB，音视频上限 128 MB。文本、JSON 等内联内容上限 2 MB，超过 1.9 MB 的 CSV 按文件保存。"
+        hint="PDF、DOCX、XLSX 等普通文件上限 10 MB，音视频上限 128 MB。请将文本另存为 UTF-8，CSV 还可选择 Windows-1252。"
       >
         <input
           ref={input}
           name="file"
           type="file"
           required
-          accept={extensions.join(",")}
+          accept={uploadAccept}
           onChange={(event) =>
             setExtension(
               event.target.files?.[0]?.name

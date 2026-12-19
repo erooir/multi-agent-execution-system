@@ -39,6 +39,8 @@ export type TaskCase = {
     errors?: string[];
   };
   available_assets?: TaskAsset[];
+  input_refs?: string[];
+  can_add_materials?: boolean;
   profiles?: {
     asset_id: string;
     name: string;
@@ -109,7 +111,7 @@ export type TaskCase = {
 
 export const taskCaseStatus: Record<string, string> = {
   analyzing_requirements: "正在分析资料需求",
-  awaiting_data: "等待上游资料",
+  awaiting_data: "待补充资料",
   ready: "资料就绪",
   accepted: "已受理",
   planning: "正在规划",
@@ -149,6 +151,7 @@ export function taskCaseHeading(
 ): string {
   // Older records stored the first 80 Python characters as their automatic title.
   // Keep that storage contract while showing the complete goal in the workspace.
+  if (!task.goal) return task.title || "任务记录";
   const automaticTitle = Array.from(task.goal).slice(0, 80).join("");
   return !task.title || task.title === automaticTitle ? task.goal : task.title;
 }
@@ -267,3 +270,14 @@ export const taskCheckLabels: Record<string, string> = {
   model_output_invalid: "模型输出格式有效",
   autonomous_schema: "自主分析产物格式有效",
 };
+
+export function scenarioStatus(row?: {
+  published?: boolean;
+  tools_current?: boolean;
+  requires_inputs?: boolean;
+}) {
+  if (!row?.published) return "暂未发布";
+  if (!row.tools_current) return "流程待更新";
+  if (row.requires_inputs) return "待提供资料";
+  return "";
+}

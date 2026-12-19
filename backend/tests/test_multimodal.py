@@ -25,7 +25,6 @@ def repository(tmp_path, monkeypatch):
     monkeypatch.setattr(
         runtime, "model_gateway", SimpleNamespace(ledger=BudgetLedger(tmp_path / "budget.sqlite3"))
     )
-    monkeypatch.setattr(runtime, "ASSET_ROOT", tmp_path)
     monkeypatch.setattr(service, "ASSET_DIR", tmp_path)
     return repository
 
@@ -39,13 +38,16 @@ def _png(text="INVOICE 12345", color="white"):
     return buffer.getvalue()
 
 
+IMAGE_ID = "a" * 32
+
+
 def _image_task(repository, task_type, mode, payload):
-    task = seed(repository, task_type=task_type, mode=mode, content="")
+    task = seed(repository, input_id=IMAGE_ID, task_type=task_type, mode=mode, content="")
     asset = task["snapshot"]["inputs"][0]
     path = repository.engine.url.database
     from pathlib import Path
 
-    target = Path(path).parent / "image.png"
+    target = Path(path).parent / IMAGE_ID
     target.write_bytes(payload)
     asset.update(
         modality="image",
@@ -81,14 +83,14 @@ async def test_formal_cloud_vision_and_independent_review_receive_images(reposit
         if kwargs["purpose"] == "v2_image_understanding":
             content = {
                 "text": "图片包含文字BLUE 42。",
-                "evidence": [{"source_id": "input-1", "source_version": "1", "bbox": None}],
+                "evidence": [{"source_id": IMAGE_ID, "source_version": "1", "bbox": None}],
                 "missing_information": [],
             }
         else:
             content = {
                 "verdict": "passed",
                 "issues": [],
-                "evidence_refs": ["input-1"],
+                "evidence_refs": [IMAGE_ID],
                 "suggested_changes": [],
             }
         return {"text": json.dumps(content), "request_id": "fixture", "model": "deepseek-flash"}
@@ -98,7 +100,7 @@ async def test_formal_cloud_vision_and_independent_review_receive_images(reposit
     assert result["status"] == "succeeded", result.get("result")
     assert calls == ["v2_image_understanding", "v2_independent_review"]
     artifact = repository.list("artifacts", task_id="task-1")[0]
-    assert artifact["content"]["evidence"][0]["source_id"] == "input-1"
+    assert artifact["content"]["evidence"][0]["source_id"] == IMAGE_ID
 
 
 @pytest.mark.asyncio

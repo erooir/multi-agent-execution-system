@@ -13,7 +13,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.schema import CreateTable
 
 from backend.app.identity_records import DMIdentityStore
-from backend.app.platform import service
+from backend.app.platform import library, service
 from backend.app.platform.dameng import database_url, identity_metadata, json_scalar
 from backend.app.platform.db import LeaseLost, Repository
 from backend.app.platform.db_schema import AUTONOMY_TABLES, CAPABILITY_TABLES, SCHEMA_VERSION, schema, tables
@@ -38,6 +38,7 @@ def test_required_dm_never_falls_back_or_uses_system_account(monkeypatch):
 def test_dm8_terminal_task_deletion_retains_history(real_dm):
     from backend.tests.test_v2_platform import ADMIN, asset, task_body
 
+    library.initialize(real_dm)
     project = service.create_project({"name": "Synthetic deletion integration"}, ADMIN, real_dm)
     data = asset(real_dm, project)
     task = service.create_task(task_body(project, data), ADMIN, real_dm)
@@ -99,6 +100,7 @@ def real_dm():
 
 def test_dm8_real_intake_claim_recovery_projection_and_identity(real_dm, tmp_path, monkeypatch):
     repository = real_dm
+    library.initialize(repository)
     actor = {"id": "synthetic-dm-user", "role": "admin"}
     project = service.create_project(
         {"name": "DM integration", "description": "synthetic"}, actor, repository
@@ -201,6 +203,7 @@ def test_dm8_real_transfer_preserves_cursor_versions_and_rolls_back(real_dm, tmp
     monkeypatch.delenv("HANGZHI_REQUIRE_DM", raising=False)
     source = tmp_path / "history.sqlite3"
     old = Repository(f"sqlite:///{source.as_posix()}")
+    library.initialize(old)
     user = {"id": "dm-transfer", "role": "admin"}
     project = service.create_project({"name": "Transfer", "description": "synthetic"}, user, old)
     pid = project["id"]
@@ -232,7 +235,9 @@ def test_dm8_real_transfer_preserves_cursor_versions_and_rolls_back(real_dm, tmp
         assert real_dm.get("projects", pid) is None
         old.delete("data_assets", ref["id"])
         counts = import_business(real_dm.engine, source, tmp_path)
-        assert counts["events"] == 1 and counts["agent_versions"] > 0
+        assert counts["events"] == 1 and counts["agent_versions"] == 39
+        library.initialize(real_dm)
+        assert len(real_dm.list("agent_versions")) == 39
         assert real_dm.get("events", event["id"]) == event
         assert real_dm.get("tasks", old_task["id"]) == old_task
         imported_event = real_dm.event(old_task["id"], "synthetic.continuation", {})
@@ -315,3 +320,27 @@ def test_real_dm_upgrade_is_additive_and_idempotent(real_dm, previous_version):
         assert connection.execute(schema.select()).scalars().all() == [SCHEMA_VERSION]
     assert (len(repository.list("projects")), len(repository.list("tasks"))) == before
     assert repository.get("projects", project["id"]) == project
+
+
+def test_dm8_seed_race_and_workspace_removal_do_not_duplicate_library(real_dm):
+    actor = {"id": "catalog-owner", "role": "admin"}
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        list(workers.map(lambda _: library.initialize(real_dm), range(2)))
+
+    def revisions():
+        return {
+            kind: {item["id"]: item["updated_at"] for item in real_dm.list(kind)}
+            for kind in library.LIBRARY_KINDS
+        }
+
+    assets = revisions()
+    assert len(assets["agents"]) == len(assets["agent_versions"]) == 39
+    assert len(assets["workflows"]) == len(assets["workflow_versions"]) == 37
+    assert not real_dm.list("projects")
+    p, q = [
+        service.create_project({"name": name, "description": ""}, actor, real_dm) for name in ("甲", "乙")
+    ]
+    service.delete_project(p["id"], actor, real_dm)
+    library.initialize(real_dm)
+    assert revisions() == assets
+    assert [r["id"] for r in real_dm.list("projects")] == [q["id"]]

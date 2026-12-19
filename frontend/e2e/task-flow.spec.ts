@@ -41,10 +41,12 @@ test("真实浏览器：上游接入、失败保留、任务完成、双视角�
   await page.locator(".wb-group-row").filter({ hasText: name }).click();
   await page
     .locator("main")
-    .getByRole("button", { name: "新建任务", exact: true })
+    .getByRole("button", { name: "按已有流程执行", exact: true })
     .focus();
   await page.keyboard.press("Enter");
   const dialog = page.getByRole("dialog");
+  await expect(dialog.getByLabel("执行模式")).toHaveValue("cloud");
+  await dialog.getByLabel("任务类型").selectOption("structured_transform");
   await dialog.getByLabel("任务名称", { exact: true }).fill(name);
   await dialog
     .getByLabel("任务目标", { exact: true })
@@ -53,10 +55,11 @@ test("真实浏览器：上游接入、失败保留、任务完成、双视角�
     dialog
       .getByRole("combobox", { name: "执行模式", exact: true })
       .getByRole("option", { name: "模型调用", exact: true }),
-  ).toHaveJSProperty("disabled", true);
-  await dialog.getByLabel("任务时效类型").selectOption("interactive");
+  ).toHaveCount(0);
+  await dialog.getByText("处理时限与交付要求（可选）").click();
+  await dialog.getByLabel("排队优先级").selectOption("interactive");
   await dialog
-    .getByRole("button", { name: "检查匹配与授权", exact: true })
+    .getByRole("button", { name: "预览执行方案", exact: true })
     .click();
   await expect(dialog.getByRole("status")).toContainText("预检查通过");
   const fault = "**/api/v2/tasks/preflight";
@@ -86,6 +89,10 @@ test("真实浏览器：上游接入、失败保留、任务完成、双视角�
   await dialog.getByRole("button", { name: "提交并自动执行" }).click();
   const task = await (await accepted).json();
   expect(task.request.service_class).toBe("interactive");
+  const full = await (
+    await page.request.get("/api/v2/tasks/" + task.id)
+  ).json();
+  expect(full.snapshot.agents[0].agent_id).toBe("system-structured_transform");
   await expect(page.locator(".task-strip .badge")).toHaveText("成功", {
     timeout: 20000,
   });
@@ -142,7 +149,10 @@ test("真实浏览器：上游接入、失败保留、任务完成、双视角�
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).not.toBeVisible();
   await expect(
-    page.locator("tr").filter({ hasText: task.id }).locator(".badge"),
+    page
+      .locator("tr")
+      .filter({ has: page.getByTitle(task.id, { exact: true }) })
+      .locator(".badge"),
   ).toHaveText("成功");
   await page
     .getByRole("button", { name: "工作台·任务中心", exact: true })
@@ -200,7 +210,7 @@ test("浏览器查看已完成真实云任务的MCP参数、结果和证据", as
       .click();
     await page
       .locator("tr")
-      .filter({ hasText: task.id })
+      .filter({ has: page.getByTitle(task.id, { exact: true }) })
       .getByRole("button")
       .first()
       .click();

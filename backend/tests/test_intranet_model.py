@@ -61,6 +61,7 @@ def endpoint(tmp_path, monkeypatch):
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
+    monkeypatch.setenv("HANGZHI_MODEL_ROUTE", "intranet")
     monkeypatch.setenv("HANGZHI_UPSTREAM_MODEL_URL", f"http://127.0.0.1:{server.server_port}/v1")
     monkeypatch.setenv("HANGZHI_UPSTREAM_MODEL_ID", "catalog-fixture")
     monkeypatch.setenv("HANGZHI_UPSTREAM_BILLING", "internal_zero")
@@ -159,7 +160,7 @@ async def test_egress_roles_and_no_cloud_key_fallback(endpoint, monkeypatch):
     with pytest.raises(ModelCallError, match="内网"):
         await gateway.complete("no credential")
     monkeypatch.setenv("HANGZHI_UPSTREAM_API_KEY", "cloud-key-must-stay-local")
-    with pytest.raises(ValueError, match="独立凭据"):
+    with pytest.raises(ModelCallError, match="独立凭据"):
         await gateway.complete("wrong credential")
     assert not seen
 
@@ -269,6 +270,7 @@ def model_endpoint(monkeypatch, tmp_path):
     thread.start()
     for name, value in {
         "HANGZHI_UPSTREAM_MODEL_URL": f"http://127.0.0.1:{server.server_port}/v1",
+        "HANGZHI_MODEL_ROUTE": "intranet",
         "HANGZHI_UPSTREAM_MODEL_ID": "hangzhi-qwen38",
         "HANGZHI_UPSTREAM_BILLING": "internal_zero",
         "HANGZHI_UPSTREAM_API_KEY": "dedicated-synthetic-key",

@@ -87,3 +87,54 @@ test("asset previews support authenticated JSON, text and binary responses", asy
     globalThis.fetch = old;
   }
 });
+
+test("a temporarily unavailable read retries once, but a lost acknowledgement never repeats a write", async (t) => {
+  let calls = 0;
+  const mock = t.mock.method(globalThis, "fetch", async () => {
+    calls++;
+    return calls === 1
+      ? new Response("", { status: 503 })
+      : Response.json({ name: "restored" });
+  });
+  assert.deepEqual(await api("/v2/agents"), { name: "restored" });
+  assert.equal(calls, 2);
+  mock.mock.mockImplementation(async () => {
+    calls++;
+    throw new Error("connection reset");
+  });
+  await assert.rejects(() => post("/v2/tasks"), /先刷新记录/);
+  assert.equal(calls, 3);
+});
+test("validation errors point to the actual form field without leaking raw data", async (t) => {
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json(
+      {
+        detail: [
+          {
+            type: "string_too_short",
+            loc: ["body", "goal"],
+            ctx: { min_length: 3 },
+            input: "raw",
+          },
+        ],
+      },
+      { status: 422 },
+    ),
+  );
+  await assert.rejects(
+    () => post("/v2/task-cases"),
+    (e) => e.status === 422 && e.message === "任务目标至少需要 3 个字",
+  );
+});
+test("a cancelled read is never retried", async (t) => {
+  const controller = new AbortController();
+  const fn = t.mock.method(globalThis, "fetch", async () => {
+    controller.abort();
+    throw controller.signal.reason;
+  });
+  await assert.rejects(
+    () => api("/v2/bootstrap", { signal: controller.signal }),
+    (e) => e.name === "AbortError",
+  );
+  assert.equal(fn.mock.callCount(), 1);
+});

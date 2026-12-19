@@ -1,33 +1,34 @@
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type FormEvent,
-} from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   ArrowRight,
   Check,
   CheckCircle2,
-  ChevronLeft,
   Circle,
   ClipboardList,
   Download,
   FileText,
   LoaderCircle,
-  Plus,
-  RefreshCw,
+  Paperclip,
+  X,
   ShieldCheck,
   Sparkles,
   Trash2,
 } from "lucide-react";
-import { api, ApiError, post, remove } from "./api";
-import { modeName, randomId, time, statusNames } from "./domain";
-import { Confirm, Empty, ErrorLine } from "./ui";
+import { api, ApiError, post, taskFailure } from "./api";
+import {
+  modeName,
+  randomId,
+  time,
+  statusNames,
+  uploadAccept,
+  uploadIssue,
+} from "./domain";
+import { Empty, ErrorLine, WorkspaceFiles } from "./ui";
 import { QuestionProducts } from "./QuestionProducts";
 import MonthlyResultChart from "./MonthlyResultChart";
 import ScriptExecution from "./ScriptExecution";
-import ExecutionPlanHistory from "./ExecutionPlanHistory";
+import { lazy } from "react";
+const ExecutionPlanHistory = lazy(() => import("./ExecutionPlanHistory"));
 import CitationBoundaryRepair from "./CitationBoundaryRepair";
 import {
   bytesLabel,
@@ -46,8 +47,7 @@ import {
   textValue,
   type TaskCase,
 } from "./taskCases";
-import type { WbDeskCommand, WbDeskState, WbTask } from "./WbShell";
-import "./question-desk.css";
+import type { Notify, Item } from "./types";
 import "./task-cases.css";
 
 const base = "/v2/task-cases";
@@ -68,347 +68,379 @@ function State({ status }: { status: string }) {
   );
 }
 
-export default function TaskCaseDesk({
-  projectId,
-  canSubmit,
-  onState,
-  command,
-  chromeInSidebar = false,
-}: {
+export type TaskDraft = {
+  goal: string;
+  output: string;
+  budget: string;
+  submission?: { key: string; authorized: boolean; files: boolean };
+  scenario?: { id: string; title: string; useOriginals: boolean };
+};
+export const blankDraft = (): TaskDraft => ({
+  goal: "",
+  output: "",
+  budget: "2",
+});
+
+type DeskProps = {
   projectId: string;
+  assets: Item[];
+  selected: string;
   canSubmit: boolean;
-  onState?: (state: WbDeskState) => void;
-  command?: WbDeskCommand | null;
-  chromeInSidebar?: boolean;
-}) {
-  const [tasks, setTasks] = useState<TaskCase[]>([]);
-  const [selected, setSelected] = useState("");
+  draft: TaskDraft;
+  onDraft: (draft: TaskDraft) => void;
+  onChange: (task: TaskCase) => void;
+  onCreated: (task: TaskCase, key: string, active: boolean) => void;
+  onAction: (kind: "cancel" | "delete", task: TaskCase) => void;
+  notify: Notify;
+  refreshKey: number;
+};
+
+export default function TaskCaseDesk(props: DeskProps) {
+  const {
+    projectId,
+    selected,
+    canSubmit,
+    draft,
+    onDraft,
+    onChange,
+    onAction,
+    notify,
+    refreshKey,
+  } = props;
   const [detail, setDetail] = useState<TaskCase | null>(null);
-  const [composing, setComposing] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [listError, setListError] = useState("");
-  const [detailError, setDetailError] = useState("");
-  const [tick, setTick] = useState(0);
-  const [notice, setNotice] = useState("");
-  const deletedIds = useRef(new Set<string>());
-  const selectedRef = useRef(selected);
-  selectedRef.current = selected;
-  const key = "hangzhi.task-case.selection." + projectId;
-  const lastCommand = useRef(0);
-
-  // Publish the existing list to the WorkBuddy-style sidebar. No extra request.
+  const [error, setError] = useState("");
+  const [revision, setRevision] = useState(0);
   useEffect(() => {
-    onState?.({
-      items: tasks.map((t): WbTask => ({
-        id: t.id,
-        title: taskCaseHeading(t),
-        status: t.status,
-        statusLabel: taskCaseStatus[t.status] || t.status,
-        createdAt: t.created_at,
-        active: taskCaseActive.has(t.status),
-      })),
-      selected: composing ? "" : selected,
-      loading,
-      error: listError,
-    });
-  }, [tasks, selected, composing, loading, listError, onState]);
-
-  useEffect(() => {
-    if (!command || command.seq === lastCommand.current) return;
-    lastCommand.current = command.seq;
-    if (command.kind === "select" && command.id) {
-      setSelected(command.id);
-      setComposing(false);
-    } else if (command.kind === "compose" && canSubmit) {
-      setComposing(true);
-    } else if (command.kind === "refresh") {
-      setTick((n) => n + 1);
-    }
-  }, [command, canSubmit]);
-
-  useEffect(() => {
+    if (!selected) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
-    async function load() {
+    setError("");
+    let loading = false;
+    async function read() {
+      if (loading || controller.signal.aborted) return;
+      loading = true;
+      let delay = 12000;
       try {
-        const rows = await api<TaskCase[]>(
-          `${base}?project_id=${encodeURIComponent(projectId)}`,
-          { signal: controller.signal },
-        );
-        if (controller.signal.aborted) return;
-        const visibleRows = rows.filter(
-          (row) => !deletedIds.current.has(row.id),
-        );
-        setTasks(visibleRows);
-        setListError("");
-        setSelected((old) => {
-          let saved =
-            new URLSearchParams(window.location.search).get("task_case") || "";
-          try {
-            saved ||= sessionStorage.getItem(key) || "";
-          } catch {
-            /* Optional session preference. */
-          }
-          return visibleRows.some((r) => r.id === (old || saved))
-            ? old || saved
-            : visibleRows[0]?.id || "";
-        });
-      } catch (e) {
-        if (controller.signal.aborted) return;
-        setListError((e as Error).message);
-        if (e instanceof ApiError && [401, 403, 404].includes(e.status)) {
-          setTasks([]);
-          setDetail(null);
-          setSelected("");
-        }
-      } finally {
-        if (!controller.signal.aborted) {
-          setLoading(false);
-          timer = setTimeout(load, 7000);
-        }
-      }
-    }
-    void load();
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
-    };
-  }, [projectId, key, tick]);
-
-  useEffect(() => {
-    if (!selected) {
-      setDetail(null);
-      return;
-    }
-    try {
-      sessionStorage.setItem(key, selected);
-    } catch {
-      /* History remains on the server. */
-    }
-    setDetail((old) => (old?.id === selected ? old : null));
-    setDetailError("");
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    async function load() {
-      let delay = 6000;
-      try {
-        const row = await api<TaskCase>(path(selected), {
+        const current = await api<TaskCase>(path(selected), {
           signal: controller.signal,
         });
-        if (
-          controller.signal.aborted ||
-          selectedRef.current !== selected ||
-          deletedIds.current.has(row.id)
-        )
-          return;
-        setDetail(row);
-        setDetailError("");
-        setTasks((rows) => rows.map((t) => (t.id === row.id ? row : t)));
-        if (taskCaseActive.has(row.status)) delay = 1800;
+        if (controller.signal.aborted) return;
+        if (current.project_id !== projectId)
+          throw new ApiError("当前工作空间没有这项任务", 404);
+        setDetail(current);
+        setError("");
+        onChange(current);
+        if (taskCaseActive.has(current.status)) delay = 1800;
       } catch (e) {
         if (controller.signal.aborted) return;
-        setDetailError((e as Error).message);
-        // Do not retain readable results after source/project access is revoked.
-        if (e instanceof ApiError && [401, 403, 404].includes(e.status))
+        setError((e as Error).message);
+        if (e instanceof ApiError && [401, 403, 404].includes(e.status)) {
           setDetail(null);
+          return;
+        }
       } finally {
-        if (!controller.signal.aborted) timer = setTimeout(load, delay);
+        loading = false;
       }
+      if (!controller.signal.aborted && !document.hidden)
+        timer = setTimeout(read, delay);
     }
-    void load();
+    function visible() {
+      clearTimeout(timer);
+      if (!document.hidden) void read();
+    }
+    document.addEventListener("visibilitychange", visible);
+    void read();
     return () => {
       controller.abort();
       clearTimeout(timer);
+      document.removeEventListener("visibilitychange", visible);
     };
-  }, [selected, key, tick]);
-
-  const accept = useCallback((row: TaskCase) => {
-    setTasks((rows) => [row, ...rows.filter((t) => t.id !== row.id)]);
-    setSelected(row.id);
-    setDetail(row);
-    setComposing(false);
-    setDetailError("");
-    setNotice("");
-    setTick((n) => n + 1);
-  }, []);
-
-  function discard(id: string) {
-    deletedIds.current.add(id);
-    const next = tasks.find((task) => task.id !== id)?.id || "";
-    selectedRef.current = next;
-    setTasks((rows) => rows.filter((task) => task.id !== id));
-    setSelected(next);
-    setDetail(null);
-    setDetailError("");
-    setComposing(false);
-    setNotice("任务记录已删除。");
-    try {
-      sessionStorage.removeItem(key);
-    } catch {
-      /* Optional session preference. */
-    }
-    const url = new URL(window.location.href);
-    if (url.searchParams.get("task_case") === id) {
-      url.searchParams.delete("task_case");
-      window.history.replaceState(null, "", url);
-    }
-    setTick((n) => n + 1);
+  }, [selected, projectId, revision, refreshKey, onChange]);
+  function saved(task: TaskCase) {
+    setError("");
+    setDetail(task);
+    onChange(task);
+    setRevision((n) => n + 1);
   }
-
   return (
     <div className="taskcase-desk">
-      {!chromeInSidebar && (
-        <div className="taskcase-heading">
-          <div>
-            <h1>我的任务</h1>
-          </div>
-          {canSubmit && (
-            <button className="primary" onClick={() => setComposing(true)}>
-              <Plus size={17} />
-              新建任务
-            </button>
-          )}
-        </div>
-      )}
-      {notice && (
-        <p role="status" className="taskcase-muted">
-          {notice}
-        </p>
-      )}
-      {listError && (
-        <ErrorLine>
-          {listError}
-          <button onClick={() => setTick((n) => n + 1)}>重新连接</button>
-        </ErrorLine>
-      )}
-      <div
-        className={`taskcase-layout ${chromeInSidebar ? "is-embedded" : ""}`}
-      >
-        {!chromeInSidebar && (
-          <aside className="taskcase-history" aria-label="任务列表">
-            <div className="taskcase-row">
-              <h2>
-                任务记录 <small>{tasks.length}</small>
-              </h2>
-              <button
-                className="icon"
-                aria-label="刷新任务"
-                onClick={() => setTick((n) => n + 1)}
-              >
-                <RefreshCw size={16} />
-              </button>
-            </div>
-            {loading ? (
-              <p role="status">正在读取任务…</p>
-            ) : tasks.length ? (
-              <ul>
-                {tasks.map((t) => (
-                  <li key={t.id}>
-                    <button
-                      className={
-                        !composing && selected === t.id ? "selected" : ""
-                      }
-                      aria-current={
-                        !composing && selected === t.id ? "true" : undefined
-                      }
-                      onClick={() => {
-                        setSelected(t.id);
-                        setComposing(false);
-                      }}
-                    >
-                      <strong title={taskCaseHeading(t)}>
-                        {taskCaseHeading(t)}
-                      </strong>
-                      <State status={t.status} />
-                      <small>{time(t.created_at)}</small>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="taskcase-muted">
-                还没有任务。从右侧创建第一个任务。
-              </p>
-            )}
-          </aside>
-        )}
-        <div className="taskcase-content">
-          {composing || (!loading && !tasks.length && canSubmit) ? (
+      <div className="taskcase-content">
+        {!selected ? (
+          canSubmit ? (
             <CreateTask
+              assets={props.assets}
               projectId={projectId}
-              onCreated={accept}
-              onBack={tasks.length ? () => setComposing(false) : undefined}
+              draft={draft}
+              onDraft={onDraft}
+              onCreated={props.onCreated}
+              notify={notify}
             />
           ) : (
-            <>
-              {detailError && <ErrorLine>{detailError}</ErrorLine>}
-              {detail && detail.id === selected ? (
-                <TaskDetail
-                  key={detail.id}
-                  task={detail}
-                  canSubmit={canSubmit}
-                  onChange={accept}
-                  onDeleted={discard}
-                />
-              ) : detailError ? null : loading || selected ? (
-                <div className="taskcase-card" role="status">
+            <Empty
+              title="选择一项任务查看"
+              description="当前账号可以查看已授权的任务记录。"
+            />
+          )
+        ) : (
+          <>
+            {error && (
+              <ErrorLine>
+                {error}{" "}
+                <button onClick={() => setRevision((n) => n + 1)}>重试</button>
+              </ErrorLine>
+            )}
+            {detail?.id === selected ? (
+              <TaskDetail
+                assets={props.assets}
+                key={detail.id}
+                task={detail}
+                canSubmit={canSubmit}
+                onChange={saved}
+                onAction={onAction}
+              />
+            ) : (
+              !error && (
+                <p className="taskcase-card" role="status">
                   正在读取任务详情…
-                </div>
-              ) : (
-                <Empty
-                  title="暂无可查看的任务"
-                  description="任务执行后，结果与审核记录会显示在这里。"
-                />
-              )}
-            </>
-          )}
-        </div>
+                </p>
+              )
+            )}
+          </>
+        )}
       </div>
     </div>
   );
 }
 
+type Materials = {
+  files: File[];
+  refs: string[];
+  confirmed: boolean;
+  requirement: string;
+  key: string;
+};
+const emptyMaterials = (): Materials => ({
+  files: [],
+  refs: [],
+  confirmed: false,
+  requirement: "",
+  key: randomId(),
+});
+const materialCount = (m: Materials) => m.files.length + m.refs.length;
+
+async function submitMaterials(id: string, m: Materials) {
+  const body = new FormData();
+  body.set("idempotency_key", m.key);
+  body.set("public_confirmed", String(m.confirmed));
+  if (m.requirement) body.set("requirement_id", m.requirement);
+  for (const f of m.files) body.append("files", f);
+  for (const ref of m.refs) body.append("input_refs", ref);
+  return api<TaskCase>(path(id) + "/materials", { method: "POST", body });
+}
+
+function MaterialsPicker({
+  assets,
+  value: m,
+  onChange,
+  task,
+  disabled,
+}: {
+  assets: Item[];
+  value: Materials;
+  onChange: (value: Materials) => void;
+  task?: TaskCase;
+  disabled: boolean;
+}) {
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [issue, setIssue] = useState("");
+  const cloud = !task || task.mode === "cloud";
+  const requirements = task?.requirements || [];
+  function update(patch: Partial<Materials>) {
+    const next = { ...m, ...patch };
+    const problem = uploadIssue(next.files, next.refs.length);
+    setIssue(problem);
+    if (!problem) onChange({ ...next, key: randomId() });
+  }
+  return (
+    <fieldset disabled={disabled} className="task-materials">
+      <legend className="sr-only">选择任务资料</legend>
+      <div className="task-material-buttons">
+        <input
+          ref={fileInput}
+          type="file"
+          multiple
+          aria-label="选择任务文件"
+          hidden
+          accept={uploadAccept}
+          onChange={(e) => {
+            const files = Array.from(e.target.files || []);
+            if (files.length)
+              update({ files: [...m.files, ...files], confirmed: false });
+            e.target.value = "";
+          }}
+        />
+        <button type="button" onClick={() => fileInput.current?.click()}>
+          <Paperclip size={16} />
+          添加文件
+        </button>
+        <WorkspaceFiles
+          assets={assets}
+          selected={m.refs}
+          cloud={cloud}
+          exclude={task?.input_refs}
+          onChange={(refs) => update({ refs })}
+        />
+      </div>
+      {issue && <ErrorLine>{issue} 本次选择未加入。</ErrorLine>}
+      {!!m.files.length && (
+        <>
+          <ul className="task-material-files">
+            {m.files.map((file) => (
+              <li key={file.name}>
+                <span>
+                  {file.name} · {bytesLabel(file.size)}
+                </span>
+                <button
+                  type="button"
+                  aria-label={"移除 " + file.name}
+                  onClick={() =>
+                    update({ files: m.files.filter((f) => f !== file) })
+                  }
+                >
+                  <X size={14} />
+                </button>
+              </li>
+            ))}
+          </ul>
+          <p className="muted">
+            文件仅供这项任务使用。每次最多 50 份资料，普通文件每份最多 10
+            MB，音视频及一次上传总计最多 128 MB。
+          </p>
+          {cloud && (
+            <label className="taskcase-check">
+              <input
+                type="checkbox"
+                required
+                checked={m.confirmed}
+                onChange={(e) => update({ confirmed: e.target.checked })}
+              />
+              <span>我确认所选文件是获准使用的公开资料。</span>
+            </label>
+          )}
+        </>
+      )}
+      {!!materialCount(m) && requirements.length > 1 && (
+        <label>
+          用于哪项需求
+          <select
+            value={m.requirement}
+            onChange={(e) => update({ requirement: e.target.value })}
+          >
+            <option value="">自动匹配</option>
+            {requirements.map((r) => (
+              <option key={r.id} value={r.id}>
+                {r.title}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+    </fieldset>
+  );
+}
+
 function CreateTask({
   projectId,
+  draft,
+  onDraft,
   onCreated,
-  onBack,
+  notify,
+  assets,
 }: {
+  assets: Item[];
   projectId: string;
-  onCreated: (task: TaskCase) => void;
-  onBack?: () => void;
+  draft: TaskDraft;
+  onDraft: (value: TaskDraft) => void;
+  onCreated: (task: TaskCase, key: string, active: boolean) => void;
+  notify: Notify;
 }) {
-  const [goal, setGoal] = useState("");
-  const [output, setOutput] = useState("");
-  const [mode, setMode] = useState("cloud");
-  const [budget, setBudget] = useState("2");
+  const { goal, output, budget } = draft;
+  const [materials, setMaterials] = useState(emptyMaterials);
   const [consent, setConsent] = useState(false);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const submission = useRef<{ fingerprint: string; key: string } | null>(null);
+
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (busy) return;
+    if (goal.trim().length < 3) {
+      setError("请用至少 3 个字说明任务目标。");
+      return;
+    }
+    if (!(Number(budget) > 0 && Number(budget) <= 10)) {
+      setError("费用上限应大于 0 元，最多 10 元。");
+      return;
+    }
     setBusy(true);
     setError("");
+    const attaching = materialCount(materials) > 0;
     const body = {
       project_id: projectId,
+      scenario_id: draft.scenario?.useOriginals
+        ? draft.scenario.id
+        : attaching || draft.scenario
+          ? "custom"
+          : undefined,
+      title: draft.scenario?.useOriginals ? draft.scenario.title : "",
       goal: goal.trim(),
       output_requirements: output.trim(),
-      mode,
+      mode: "cloud",
       max_cost_cny: Number(budget),
-      public_egress_authorized: mode === "cloud" && consent,
+      public_egress_authorized: consent && !attaching,
     };
-    const fingerprint = JSON.stringify(body);
-    if (submission.current?.fingerprint !== fingerprint)
-      submission.current = { fingerprint, key: randomId() };
+    let submission = draft.submission;
+    if (
+      !submission ||
+      submission.files !== attaching ||
+      submission.authorized !== body.public_egress_authorized
+    ) {
+      submission = {
+        key: randomId(),
+        files: attaching,
+        authorized: body.public_egress_authorized,
+      };
+      onDraft({ ...draft, submission });
+    }
     try {
       let task: TaskCase = await post(base, {
         ...body,
-        idempotency_key: submission.current.key,
+        idempotency_key: submission.key,
       });
-      // A task requiring no supplied data proceeds without an artificial upload step.
-      if (taskCaseCanStart(task)) task = await post(path(task.id) + "/start");
-      onCreated(task);
+      if (attaching) {
+        try {
+          task = await submitMaterials(task.id, materials);
+          if (consent) task = await post(path(task.id) + "/authorize-cloud");
+        } catch (e) {
+          notify(
+            "任务已保存，" + (e as Error).message + " 请在任务页继续。",
+            true,
+          );
+        }
+      } else if (taskCaseCanStart(task)) {
+        try {
+          task = await post(path(task.id) + "/start");
+        } catch (e) {
+          notify("任务已保存，暂未开始。" + (e as Error).message, true);
+        }
+      }
+      onCreated(task, submission.key, mounted.current);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -417,87 +449,107 @@ function CreateTask({
   }
   return (
     <form className="taskcase-card taskcase-create" onSubmit={submit}>
-      {onBack && (
-        <button type="button" className="text-button" onClick={onBack}>
-          <ChevronLeft size={16} />
-          返回任务
-        </button>
-      )}
       <div className="taskcase-card-heading">
         <span className="taskcase-symbol">
-          <Sparkles size={23} />
+          <Sparkles size={22} />
         </span>
         <div>
-          <h2>你希望完成什么工作？</h2>
+          <h1>你希望完成什么工作？</h1>
+          <p>
+            描述目标和预期结果。系统会规划步骤，缺少资料时会告诉你需要补充什么。
+          </p>
         </div>
       </div>
+      {draft.scenario && (
+        <p className="notice">
+          {draft.scenario.useOriginals
+            ? "使用配套原件 · "
+            : "使用自己的资料 · "}
+          {draft.scenario.title}
+        </p>
+      )}
       <label>
         任务目标
         <textarea
           required
-          minLength={5}
-          maxLength={12000}
-          rows={6}
+          minLength={3}
+          maxLength={7000}
+          rows={5}
+          disabled={busy}
           value={goal}
-          onChange={(e) => setGoal(e.target.value)}
-          placeholder="例如：核查这份公开报告中的月度统计与总数是否一致，说明时间覆盖、遗漏和不确定性，并给出原文位置。"
+          onChange={(e) =>
+            onDraft({ ...draft, submission: undefined, goal: e.target.value })
+          }
+          placeholder="例如，核对这份月报的分项和总数，标出差异，并附上对应的原文页码。"
         />
       </label>
+      {!draft.scenario?.useOriginals && (
+        <MaterialsPicker
+          assets={assets}
+          value={materials}
+          onChange={setMaterials}
+          disabled={busy}
+        />
+      )}
       <label>
-        交付要求 <small>可选</small>
+        交付要求（可选）
         <textarea
-          maxLength={4000}
+          maxLength={1000}
           rows={2}
+          disabled={busy}
           value={output}
-          onChange={(e) => setOutput(e.target.value)}
-          placeholder="例如：中文结论、逐月明细表、复算过程和页码引用。"
+          onChange={(e) =>
+            onDraft({ ...draft, submission: undefined, output: e.target.value })
+          }
+          placeholder="例如，先给出结论，再用一张表列出差异和出处。"
         />
       </label>
       <details className="taskcase-settings">
-        <summary>执行设置</summary>
-        <div className="taskcase-two">
-          <label>
-            处理方式
-            <select value={mode} onChange={(e) => setMode(e.target.value)}>
-              <option value="cloud">{modeName("cloud")}</option>
-              <option value="local">{modeName("local")}</option>
-            </select>
-          </label>
-          <label>
-            本任务累计费用上限（元）
-            <input
-              type="number"
-              min="0"
-              max="10"
-              step="0.1"
-              required
-              value={budget}
-              onChange={(e) => setBudget(e.target.value)}
-            />
-          </label>
-        </div>
-      </details>
-      {mode === "cloud" && (
-        <label className="taskcase-check taskcase-consent">
+        <summary>费用上限 · 每项任务 ¥{budget || "—"}</summary>
+        <label>
+          本任务累计费用上限（元）
           <input
-            type="checkbox"
-            checked={consent}
-            onChange={(e) => setConsent(e.target.checked)}
+            type="number"
+            disabled={busy}
+            min="0.1"
+            max="10"
+            step="0.1"
+            required
+            value={budget}
+            onInvalid={(e) => {
+              const panel = e.currentTarget.closest("details");
+              if (panel) panel.open = true;
+            }}
+            onChange={(e) =>
+              onDraft({
+                ...draft,
+                submission: undefined,
+                budget: e.target.value,
+              })
+            }
           />
-          <span>
-            允许平台通过统一网关，使用云模型处理本任务说明及我明确授权的公开资料。
-          </span>
         </label>
-      )}
+      </details>
+      <label className="taskcase-check taskcase-consent">
+        <input
+          type="checkbox"
+          checked={consent}
+          disabled={busy}
+          onChange={(e) => setConsent(e.target.checked)}
+        />
+        <span>
+          允许模型处理任务说明和已授权的公开资料。未勾选时只保存任务，稍后可在任务中授权。
+        </span>
+      </label>
       {error && <ErrorLine>{error}</ErrorLine>}
       <div className="taskcase-form-footer">
-        <button className="primary" disabled={busy || !goal.trim()}>
+        <button className="primary" disabled={busy || goal.trim().length < 3}>
           {busy ? (
             <LoaderCircle size={17} className="taskcase-spin" />
           ) : (
             <ArrowRight size={17} />
           )}
-          {busy ? "正在分析任务…" : "创建任务"}
+          {busy ? "正在提交…" : consent ? "创建并开始分析" : "创建任务"}
         </button>
       </div>
     </form>
@@ -506,18 +558,17 @@ function CreateTask({
 
 function TaskDetail({
   task,
+  assets,
   canSubmit,
   onChange,
-  onDeleted,
+  onAction,
 }: {
   task: TaskCase;
+  assets: Item[];
   canSubmit: boolean;
   onChange: (task: TaskCase) => void;
-  onDeleted: (id: string) => void;
+  onAction: (kind: "cancel" | "delete", task: TaskCase) => void;
 }) {
-  const [cancel, setCancel] = useState(false);
-  const [deleting, setDeleting] = useState(false);
-  const [error, setError] = useState("");
   const withheld = task.content_withheld || task.result?.content_withheld;
   const editable = canSubmit && taskCaseEditable.has(task.status);
   const resumable = taskCaseResumable.has(task.status);
@@ -547,7 +598,12 @@ function TaskDetail({
         !!task.requirements?.length ||
         !!task.profiles?.length ||
         !!task.submissions?.length) && (
-        <Requirements task={task} editable={editable} onChange={onChange} />
+        <Requirements
+          task={task}
+          assets={assets}
+          editable={editable}
+          onChange={onChange}
+        />
       )}
       {resultFirst &&
         !editable &&
@@ -603,13 +659,12 @@ function TaskDetail({
               : "平台正在自主执行，关闭页面后任务仍会继续。审核发现问题时会在允许的次数与费用内调整处理流程。"}
           </p>
         )}
-        {error && <ErrorLine>{error}</ErrorLine>}
         {canSubmit && (
           <div className="taskcase-actions">
             {!taskCaseTerminal.has(task.status) && (
               <button
                 className="text-button taskcase-cancel"
-                onClick={() => setCancel(true)}
+                onClick={() => onAction("cancel", task)}
               >
                 取消任务
               </button>
@@ -622,7 +677,7 @@ function TaskDetail({
                   ? undefined
                   : "请先取消任务，等待执行停止后再删除记录。"
               }
-              onClick={() => setDeleting(true)}
+              onClick={() => onAction("delete", task)}
             >
               <Trash2 size={16} />
               删除任务记录
@@ -631,7 +686,7 @@ function TaskDetail({
         )}
         {canSubmit && resumable && (
           <p className="taskcase-notice">
-            本轮执行和费用记录已保留。上游系统可以按缺口提交新的依据，平台核验后继续执行。
+            执行记录和已用费用已保留。补充资料后，可以在本任务中继续。
           </p>
         )}
       </section>
@@ -665,7 +720,7 @@ function TaskDetail({
                   ? "任务已取消，历史执行与已发生费用仍然保留。"
                   : "未生成可交付结果。下方记录保留了实际执行情况。"}
               </p>
-              {task.reason_code && <p>原因：{task.reason_code}</p>}
+              {task.reason_code && <p>{taskFailure(task.reason_code)}</p>}
               {!!task.missing?.length && (
                 <ul>
                   {task.missing.map((m, i) => (
@@ -678,66 +733,28 @@ function TaskDetail({
           <Execution task={task} />
         </>
       )}
-      {cancel && (
-        <Confirm
-          title="取消这项任务"
-          description="平台会停止后续执行，已经发生的模型费用与执行记录会保留。"
-          onClose={() => setCancel(false)}
-          onConfirm={async () => {
-            try {
-              onChange(await post(path(task.id) + "/cancel"));
-              setCancel(false);
-            } catch (e) {
-              setError((e as Error).message);
-              setCancel(false);
-            }
-          }}
-        />
-      )}
-      {deleting && (
-        <Confirm
-          title="删除这项任务记录"
-          description="删除后，本任务将从任务记录中移除，上游提交入口也会失效。已接入资料、执行与审核记录及历史费用仍保留。"
-          danger
-          confirm="删除记录"
-          onClose={() => setDeleting(false)}
-          onConfirm={async () => {
-            try {
-              await remove(path(task.id));
-            } catch (error) {
-              if (
-                error instanceof ApiError &&
-                error.code === "task_case_not_terminal"
-              )
-                throw new Error(
-                  "任务仍在运行，请先取消任务并等待执行停止后再删除。",
-                );
-              if (
-                error instanceof ApiError &&
-                error.code === "task_case_cleanup_pending"
-              )
-                throw new Error("任务正在完成执行清理，请稍后再删除记录。");
-              throw error;
-            }
-            onDeleted(task.id);
-          }}
-        />
-      )}
     </>
   );
 }
 
 function Requirements({
   task,
+  assets,
   editable,
   onChange,
 }: {
   task: TaskCase;
+  assets: Item[];
   editable: boolean;
   onChange: (task: TaskCase) => void;
 }) {
   const requirements = task.requirements || [];
   const [consenting, setConsenting] = useState(false);
+  const [materials, setMaterials] = useState(emptyMaterials);
+  const [saving, setSaving] = useState(false);
+  const extraMissing = (task.missing || []).filter(
+    (m) => !requirements.some((r) => r.description === m),
+  );
   const [error, setError] = useState("");
   return (
     <section className="taskcase-card">
@@ -746,10 +763,10 @@ function Requirements({
           <FileText size={21} />
         </span>
         <div>
-          <h2>资料接入与检索</h2>
+          <h2>任务资料</h2>
           <p>
             {requirements.length
-              ? "平台按任务需求检索项目来源。缺少的资料由上游系统通过本任务接口提供。"
+              ? "系统会查找可用的资料。你也可以添加文件或由对接系统提供。"
               : "任务可按需求分析结果直接执行。"}
           </p>
         </div>
@@ -768,7 +785,7 @@ function Requirements({
                       : r.status === "available"
                         ? "已发现候选来源"
                         : r.required
-                          ? "待上游提供"
+                          ? "待补充"
                           : "可选"}
                 </span>
               </div>
@@ -801,11 +818,11 @@ function Requirements({
           ))}
         </ul>
       )}
-      {!!task.missing?.length && (
+      {!!extraMissing.length && (
         <div className="taskcase-notice">
           <strong>尚需补充</strong>
           <ul>
-            {task.missing.map((m, i) => (
+            {extraMissing.map((m, i) => (
               <li key={i}>{m}</li>
             ))}
           </ul>
@@ -835,7 +852,7 @@ function Requirements({
                     : ""}
                 </span>
                 {!!profile.fields?.length && (
-                  <small>字段：{profile.fields.join("、")}</small>
+                  <small>包含内容：{profile.fields.join("、")}</small>
                 )}
                 {!!profile.issues?.length && <p>{profile.issues.join("；")}</p>}
               </li>
@@ -855,31 +872,77 @@ function Requirements({
       )}
       {editable && (
         <>
-          {task.mode === "cloud" && !task.public_egress_authorized && (
-            <button
-              disabled={consenting}
-              onClick={async () => {
-                setConsenting(true);
+          {!!task.available_assets?.length && (
+            <ul className="task-material-files">
+              {task.available_assets.map((a) => (
+                <li key={a.id}>
+                  {a.name} ·{" "}
+                  {a.classification === "public" ? "可供分析" : "仅本机使用"}
+                </li>
+              ))}
+            </ul>
+          )}
+          {task.can_add_materials && (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setSaving(true);
+                setError("");
                 try {
-                  onChange(await post(path(task.id) + "/authorize-cloud"));
+                  onChange(await submitMaterials(task.id, materials));
+                  setMaterials(emptyMaterials());
                 } catch (e) {
                   setError((e as Error).message);
                 } finally {
-                  setConsenting(false);
+                  setSaving(false);
                 }
               }}
             >
-              授权云端处理任务及公开来源
-            </button>
+              <MaterialsPicker
+                assets={assets}
+                task={task}
+                value={materials}
+                onChange={setMaterials}
+                disabled={saving || consenting}
+              />
+              {materialCount(materials) > 0 && (
+                <button className="primary" disabled={saving || consenting}>
+                  {saving
+                    ? "正在保存…"
+                    : task.public_egress_authorized
+                      ? "提交资料并继续"
+                      : "提交资料"}
+                </button>
+              )}
+            </form>
           )}
+          {task.mode === "cloud" &&
+            !task.public_egress_authorized &&
+            !materialCount(materials) && (
+              <button
+                className="primary"
+                disabled={consenting || saving}
+                onClick={async () => {
+                  setConsenting(true);
+                  try {
+                    onChange(await post(path(task.id) + "/authorize-cloud"));
+                  } catch (e) {
+                    setError((e as Error).message);
+                  } finally {
+                    setConsenting(false);
+                  }
+                }}
+              >
+                允许模型处理任务和公开资料，开始分析
+              </button>
+            )}
           {error && <ErrorLine>{error}</ErrorLine>}
           <DataApi task={task} />
         </>
       )}
       {!editable && !!task.submissions?.length && (
         <p className="taskcase-muted">
-          已保存 {task.submissions.length}{" "}
-          次资料提交，执行使用其冻结的来源版本。
+          已保存 {task.submissions.length} 次资料提交，执行记录保留当时的版本。
         </p>
       )}
     </section>
@@ -931,7 +994,7 @@ function DataApi({ task }: { task: TaskCase }) {
   }
   return (
     <details className="taskcase-api-help">
-      <summary>上游提交资料</summary>
+      <summary>通过接口提交资料（供对接人员使用）</summary>
       <p>
         接入凭据仅能向本任务提交资料，不能读取任务结果或其他项目内容。资料仍须经过同一套权限、来源和格式校验。
       </p>

@@ -78,12 +78,13 @@ def _validate_parent(tx, parent_id, project_id, assets, user):
         s.verify_frozen_asset(item, actual)
 
 
-def _workflow(tx, project_id):
+def _workflow(tx):
+    project_id = s.library.LIBRARY_ID
     # Provision one well-known, immutable specialist. No user-edited instructions,
     # arbitrary workflow output or unapproved project knowledge reach the model.
     aid = f"{project_id}-public-evidence-agent"
     wid = f"{project_id}-public-evidence-flow"
-    available = catalog()
+    available = catalog(include_readiness=False)
     agent = AgentInput(
         project_id=project_id,
         name="公开资料语义取证专员",
@@ -156,6 +157,7 @@ def _workflow(tx, project_id):
         "id": wid,
         "project_id": project_id,
         "name": "公开资料语义取证",
+        "built_in": True,
         "description": "公开来源核查与独立自动评审",
         "status": "published",
         "current_version": 1,
@@ -259,7 +261,7 @@ def submit(body: PublicEvidenceRequest, user, repository, *, topics=(), question
             "mode": "cloud",
             "service_class": "interactive",
             "input_refs": body.input_refs,
-            "workflow_id": _workflow(tx, body.project_id),
+            "workflow_id": _workflow(tx),
             "idempotency_key": key,
             "max_cost_cny": body.max_cost_cny,
             "max_revisions": 1,

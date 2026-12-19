@@ -42,7 +42,7 @@ def _verify_sources(record, repository):
                 pinned = repository.get("agent_versions", f"{prev['agent_id']}:{prev['version']}")
                 if (
                     not current
-                    or current["project_id"] != record["project_id"]
+                    or not s.library.available(current, record["project_id"])
                     or current["status"] != "published"
                     or not pinned
                     or prev != {**pinned, "id": prev["agent_id"], "agent_id": prev["agent_id"]}
@@ -85,7 +85,8 @@ def create(body, user, repository=None):
     repository = repository or repo
     with repository.transaction() as tx:
         agent = s.required("agents", body["agent_id"], user, True, tx)
-        if agent["project_id"] != body["project_id"] or agent["status"] != "published":
+        s.project_access(body["project_id"], user, True, tx)
+        if not s.library.available(agent, body["project_id"]) or agent["status"] != "published":
             s.fail("invalid_candidate", "候选必须引用同项目已发布智能体")
         if agent.get("structure") != "atomic":
             s.fail("unsupported_evaluation_scope", "当前改进评测仅支持单节点元智能体", 422)

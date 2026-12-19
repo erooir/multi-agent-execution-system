@@ -133,3 +133,63 @@ def test_release_package_marks_unverified_offline_and_has_hashes(tmp_path, monke
         assert manifest["redistribution_review"] == "REQUIRED"
         assert all(entry["sha256"] for entry in manifest["files"])
         assert not any("budget.sqlite3" in name for name in archive.namelist())
+
+
+def test_packaging_only_includes_current_ui_and_shipped_config(tmp_path):
+    from scripts.offline_package import public_frontend
+
+    validate_public_path(".env.example")
+    validate_public_path("start-hangzhi.bat")
+    for path in ("frontend/.env.example", ".env.local", ".env", ".env.example.production"):
+        with pytest.raises(ValueError):
+            validate_public_path(path)
+    dist = tmp_path / "frontend/dist"
+    (dist / "assets").mkdir(parents=True)
+    (dist / ".vite").mkdir()
+    (dist / "index.html").write_text("<title>test</title>")
+    for name in ("old-entry", "entry", "styles"):
+        (dist / f"assets/{name}-ABCDEFGH.js").write_text("export default 1")
+    manifest = dist / ".vite/manifest.json"
+    manifest.write_text(
+        json.dumps(
+            {
+                "index.html": {"file": "assets/entry-ABCDEFGH.js"},
+                "other": {"file": "assets/styles-ABCDEFGH.js"},
+            }
+        )
+    )
+    assert set(public_frontend(tmp_path)) == {
+        "frontend/dist/index.html",
+        "frontend/dist/assets/entry-ABCDEFGH.js",
+        "frontend/dist/assets/styles-ABCDEFGH.js",
+    }
+    manifest.write_text(json.dumps({"index.html": {"file": "assets/removed-ABCDEFGH.js"}}))
+    with pytest.raises(ValueError, match="缺少"):
+        public_frontend(tmp_path)
+
+
+def test_backup_migrates_originals_and_shared_ledger(tmp_path):
+    root = tmp_path / "installation"
+    root.mkdir()
+    local = root / ".local"
+    original = local / "knowledge-originals" / "system" / ("a" * 64)
+    original.parent.mkdir(parents=True)
+    original.write_bytes(b"example")
+    shared = BudgetLedger(tmp_path / "shared.sqlite3")
+    shared.reserve(0.5, "earlier", "example")
+    (local / "budget-ledger-path.txt").write_text("../shared.sqlite3", encoding="utf8")
+    backup = create_backup(root, services_stopped=True)
+    assert verify_backup(backup)["budget"]["reserved_cny"] == 0.5
+    assert not (local / "budget.sqlite3").exists()
+    original.unlink()
+    shared.reserve(0.25, "later", "example")
+    restore_backup(root, backup, services_stopped=True)
+    assert original.read_bytes() == b"example"
+    assert shared.budget()["reserved_cny"] == 0.75
+    assert not (local / "budget.sqlite3").exists()
+
+
+def test_backup_before_first_model_request(tmp_path):
+    snapshot = create_backup(tmp_path)
+    assert verify_backup(snapshot)["budget"]["request_count"] == 0
+    assert (tmp_path / ".local/budget.sqlite3").is_file()

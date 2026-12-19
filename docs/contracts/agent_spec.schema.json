@@ -144,6 +144,7 @@
       "default": null
     },
     "project_id": {
+      "default": "system",
       "title": "Project Id",
       "type": "string"
     },
@@ -288,7 +289,6 @@
     }
   },
   "required": [
-    "project_id",
     "name",
     "capabilities"
   ],

@@ -22,6 +22,8 @@ OTHER = {"id": "other_user", "role": "operator"}
 @pytest.fixture
 def db(tmp_path, monkeypatch):
     db = Repository(f"sqlite:///{(tmp_path / 'platform.sqlite3').as_posix()}")
+    with db.transaction() as tx:
+        service.library._seed(tx)
     for module in (service, api, knowledge, improvement):
         monkeypatch.setattr(module, "repo", db)
     ledger = BudgetLedger(tmp_path / "budget.sqlite3")
@@ -122,8 +124,7 @@ def test_leases_are_exclusive_and_stale_worker_cannot_write(db):
 
 
 def test_published_versions_frozen_and_reference_protected(db):
-    p = project(db)
-    original = db.list("agents", p["id"])[0]
+    original = db.get("agents", "system-structured_transform")
     before = db.get("agent_versions", f"{original['id']}:1")
     body = {
         k: original[k]
@@ -155,7 +156,7 @@ def test_published_versions_frozen_and_reference_protected(db):
 def test_disabled_assets_reject_new_tasks_but_snapshot_remains(db):
     p = project(db)
     a = asset(db, p)
-    wf = next(w for w in db.list("workflows", p["id"]) if w["task_type"] == "structured_transform")
+    wf = next(w for w in service.library.records(db, "workflows") if w["task_type"] == "structured_transform")
     task = service.create_task(task_body(p, a, workflow_id=wf["id"]), ADMIN, db)
     agent_id = wf["nodes"][0]["agent_id"]
     service.agent_action(agent_id, "disable", ADMIN, db)
@@ -197,7 +198,7 @@ def test_data_egress_expiry_revoke_and_memory(db):
 
 def test_composite_cycles_permissions_and_graph_validation(db):
     p = project(db)
-    a = next(a for a in db.list("agents", p["id"]) if "structured_transform" in a["capabilities"])
+    a = next(a for a in service.library.records(db, "agents") if "structured_transform" in a["capabilities"])
     spec = {
         "project_id": p["id"],
         "name": "Composite",
@@ -252,7 +253,7 @@ async def test_measured_improvement_reject_promote_and_rollback(db):
         )
         assert finished["status"] == "failed"
         samples.append(finished["id"])
-    agent = next(a for a in db.list("agents", p["id"]) if "source_summary" in a["capabilities"])
+    agent = next(a for a in service.library.records(db, "agents") if "source_summary" in a["capabilities"])
     base = {
         "project_id": p["id"],
         "name": "Coverage experiment",

@@ -2,22 +2,11 @@ $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'platform_processes.ps1')
 $expectedExecutable = Join-Path $projectRoot '.venv/Scripts/python.exe'
-$allowedExecutables = @($expectedExecutable)
-$pythonPointer = Join-Path $projectRoot '.local/platform-python.txt'
-if (Test-Path -LiteralPath $pythonPointer) {
-    $allowedExecutables += (Resolve-Path -LiteralPath ((Get-Content -LiteralPath $pythonPointer -Raw).Trim())).Path
-}
+$allowedExecutables = @($expectedExecutable, (Get-PlatformPython -Root $projectRoot))
 foreach ($kind in @('worker','server')) {
-    $statePath = Join-Path $projectRoot ".local/$kind.json"
-    if (-not (Test-Path -LiteralPath $statePath)) { continue }
-    $state = Get-Content -LiteralPath $statePath -Raw -Encoding UTF8 | ConvertFrom-Json
-    if ($state.root -ne $projectRoot) { throw 'Recorded workspace mismatch' }
-    $stateExecutable = if ($state.executable) { $state.executable } else { $expectedExecutable }
-    if ($stateExecutable -notin $allowedExecutables) { throw 'Unrecognized Python runtime; refusing to stop the recorded process.' }
+    $state = Get-PlatformRecord -Root $projectRoot -Kind $kind -Executables $allowedExecutables
+    if (-not $state) { continue }
     $pattern = if ($kind -eq 'worker') { '*backend.app.platform.worker*' } else { '*uvicorn backend.app.main:app*' }
-    $recorded = Get-PlatformProcesses -ProcessId $state.pid
-    if (-not $recorded) { Write-Output "$kind recorded process no longer exists; no process was stopped."; continue }
-    if ($recorded.ExecutablePath -ne $stateExecutable -or $recorded.CommandLine -notlike $pattern) { throw "Recorded $kind PID belongs to another process; refusing to stop it." }
     $ownedIds = [System.Collections.Generic.List[int]]::new()
     $ownedIds.Add([int]$state.pid)
     for ($index=0; $index -lt $ownedIds.Count; $index++) {

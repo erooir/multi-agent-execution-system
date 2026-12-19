@@ -45,6 +45,7 @@
   "additionalProperties": false,
   "properties": {
     "project_id": {
+      "default": "system",
       "title": "Project Id",
       "type": "string"
     },
@@ -87,7 +88,6 @@
     }
   },
   "required": [
-    "project_id",
     "name",
     "task_type",
     "nodes"

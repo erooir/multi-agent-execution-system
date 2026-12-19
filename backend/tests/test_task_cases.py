@@ -377,7 +377,6 @@ def test_only_scoped_upstream_api_accepts_inline_and_binary_data(db, monkeypatch
     monkeypatch.setattr(
         service, "ASSET_DIR", __import__("pathlib").Path(db.engine.url.database).parent / "assets"
     )
-    monkeypatch.setattr(runtime, "ASSET_ROOT", service.ASSET_DIR)
     first = create(db, p)
     app = application()
     app.dependency_overrides[auth.get_current_user] = lambda: REQUESTER
@@ -472,10 +471,16 @@ def test_running_null_node_output_and_source_download_enforce_owner_and_revocati
         assert task_cases.get(first["id"], REQUESTER, db)["content_withheld"]
 
 
-def test_generic_monthly_work_never_enters_casualty_specialist():
-    assert task_cases._case_match("统计每月的收入、成本、利润并复算合计") is None
-    assert task_cases._case_match("请根据仓库记录核对每月库存合计，列出异常仓库") is None
-    assert task_cases._case_match("根据OHCHR报告复算每月平民死亡受伤人数并核对总数") == "B05"
+def test_generic_monthly_work_does_not_select_a_different_published_scenario(db, monkeypatch):
+    p = setup(db, monkeypatch)
+    service.library.initialize(db)
+    for goal in (
+        "统计每月的收入、成本、利润并复算合计",
+        "请根据仓库记录核对每月库存合计，列出异常仓库",
+        "根据OHCHR报告复算每月平民死亡受伤人数并核对总数",
+    ):
+        item = create(db, p, goal=goal, idempotency_key=service.digest(goal))
+        assert db.get("task_cases", item["id"])["matched_case_id"] is None
 
 
 @pytest.mark.parametrize("media_type", ["text/html", "image/svg+xml", "application/xml"])
@@ -501,7 +506,6 @@ def test_corrupt_office_or_pdf_upload_is_a_data_gap_not_internal_error(db, monke
     monkeypatch.setattr(
         service, "ASSET_DIR", __import__("pathlib").Path(db.engine.url.database).parent / "assets"
     )
-    monkeypatch.setattr(runtime, "ASSET_ROOT", service.ASSET_DIR)
     case = create(db, p)
     app = application()
     app.dependency_overrides[auth.get_current_user] = lambda: REQUESTER
@@ -1254,3 +1258,114 @@ async def test_missing_data_countercheck_uses_profiles_and_preserves_real_blocke
         accepted = next(plan for plan in detail["plans"] if plan.get("data_gap_review_plans"))
         assert accepted["data_gap_review_plans"] == [initial["id"]]
         assert accepted["proposed_plan"]["missing_data"] == []
+
+
+def test_owner_batch_atomic_private_upload_replay_and_scope(db, monkeypatch):
+    from pathlib import Path
+
+    p = setup(db, monkeypatch)
+    monkeypatch.setattr(service, "ASSET_DIR", Path(db.engine.url.database).parent / "assets")
+    row = create(db, p)
+    url = f"/api/v2/task-cases/{row['id']}/materials"
+    app = application()
+    app.dependency_overrides[auth.get_current_user] = lambda: REQUESTER
+    with TestClient(app) as client:
+        assert row["can_add_materials"]
+        data = {"idempotency_key": "batch"}
+        files = [
+            ("files", ("first.csv", b"name,value\na,34\n", "text/csv")),
+            ("files", ("note.txt", b"public note", "text/plain")),
+        ]
+        assert client.post(url, data=data, files=files).status_code == 422
+        data["public_confirmed"] = "true"
+        bad = files + [("files", ("empty.txt", b"", "text/plain"))]
+        assert client.post(url, data=data, files=bad).status_code == 413
+        assert not db.list("data_assets", p["id"])
+        for _ in range(2):
+            result = client.post(url, data=data, files=files)
+            assert result.status_code == 201, result.text
+            assert len(result.json()["input_refs"]) == 2
+            assert not result.json()["public_egress_authorized"]
+            assert not result.json()["task_id"]
+        assert len(db.list("data_submissions", p["id"])) == 1
+        assert len(db.list("data_assets", p["id"])) == 2
+        assert client.post(url, data=data, files=files[:1]).status_code == 409
+        other = asset(db, project(db))
+        assert client.post(url, data={"input_refs": other["id"], "idempotency_key": "x"}).status_code == 403
+        app.dependency_overrides[auth.get_current_user] = lambda: ADMIN
+        assert client.post(url, data={"input_refs": other["id"], "idempotency_key": "y"}).status_code == 403
+        local = asset(db, p, classification="local")
+        assert client.post(url, data={"input_refs": local["id"], "idempotency_key": "z"}).status_code == 403
+        public = asset(db, p, source_id="public-extra")
+        assert (
+            client.post(url, data={"input_refs": public["id"], "idempotency_key": "link"}).status_code == 201
+        )
+        app.dependency_overrides[auth.get_current_user] = lambda: {**REQUESTER, "id": "other"}
+        assert client.post(url, data=data, files=files).status_code == 404
+    snapshot = task_cases.history(p["id"], REQUESTER, db, compact=True)
+    assert snapshot[0]["id"] == row["id"] and "requirements" not in snapshot[0]
+
+
+def test_scenario_goals_can_be_reused_without_claiming_originals(db, monkeypatch):
+    from backend.app.casework import editions
+
+    p = setup(db, monkeypatch)
+    service.library.initialize(db)
+    case = editions.catalog()["T01"]
+    row = create(db, p, scenario_id="custom", goal=case["title"])
+    assert row["can_add_materials"] and not row["input_refs"]
+    with pytest.raises(service.DomainError, match="配套"):
+        create(db, p, idempotency_key="ready", scenario_id="T01", goal=case["goal"])
+
+
+def test_sidebar_rechecks_changes_without_reopening_unchanged_uploads(tmp_path, db, monkeypatch):
+    p = setup(db, monkeypatch)
+    monkeypatch.setattr(service, "ASSET_DIR", tmp_path / "platform-assets")
+    task = create(db, p)
+    item = task_cases.attach_materials(task["id"], [("file.txt", b"sample")], [], None, "file", REQUESTER, db)
+    record = db.get("data_assets", item["input_refs"][0])
+    reads = []
+    reader = service.read_upload
+
+    def tracked(asset):
+        reads.append(asset["id"])
+        return reader(asset)
+
+    monkeypatch.setattr(service, "read_upload", tracked)
+
+    def history():
+        return task_cases.history(p["id"], REQUESTER, db, compact=True)[0]
+
+    first = history()
+    assert first["goal"] and not first["content_withheld"] and first["mode"] == "cloud"
+    assert history() == first and len(reads) == 1
+    path = service.asset_file(record)
+    path.write_bytes(b"changed")
+    assert history()["content_withheld"]
+    path.write_bytes(b"sample")
+    assert history()["goal"] == first["goal"]
+    service.revoke_asset(record["id"], ADMIN, db)
+    assert history()["goal"] == ""
+    db.put("projects", {**db.get("projects", p["id"]), "members": [ADMIN["id"]]})
+    with pytest.raises(service.DomainError) as error:
+        history()
+    assert error.value.status == 403
+
+
+def test_failed_materials_batch_rolls_back_files_as_well_as_records(tmp_path, db, monkeypatch):
+    p = setup(db, monkeypatch)
+    uploads = tmp_path / "platform-assets"
+    monkeypatch.setattr(service, "ASSET_DIR", uploads)
+    task = create(db, p)
+
+    def reject(*args, **kwargs):
+        assert len(list(uploads.iterdir())) == 2
+        service.fail("test", "synthetic registration failure", 409)
+
+    monkeypatch.setattr(task_cases, "submit", reject)
+    with pytest.raises(service.DomainError, match="synthetic registration failure"):
+        task_cases.attach_materials(
+            task["id"], [("a.txt", b"first"), ("b.txt", b"second")], [], None, "sample", REQUESTER, db
+        )
+    assert not list(uploads.iterdir())
+    assert not db.list("data_assets", p["id"])

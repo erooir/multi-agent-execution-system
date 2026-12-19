@@ -1,14 +1,96 @@
-"""Verified original attachments registered by the deployment's offline importer."""
+"""File validation for project and task uploads, and verified original attachments."""
 
 import hashlib
+import json
 import os
 import re
 import stat
 import unicodedata
-from pathlib import PureWindowsPath
+from io import BytesIO
+from pathlib import Path, PureWindowsPath
 
+from ..config import DATA_DIR
 from . import service as s
-from .db import ROOT
+
+UPLOAD_MAX = 128_000_000
+# An explicit mapping keeps upload behavior independent of the host's file associations.
+MEDIA = {
+    ".txt": "text/plain",
+    ".md": "text/markdown",
+    ".csv": "text/csv",
+    ".json": "application/json",
+    ".jsonl": "application/x-ndjson",
+    ".geojson": "application/geo+json",
+    ".srt": "application/x-subrip",
+    ".vtt": "text/vtt",
+    ".pdf": "application/pdf",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".bmp": "image/bmp",
+    ".tif": "image/tiff",
+    ".tiff": "image/tiff",
+    ".wav": "audio/wav",
+    ".mp3": "audio/mpeg",
+    ".ogg": "audio/ogg",
+    ".flac": "audio/flac",
+    ".m4a": "audio/mp4",
+    ".mp4": "video/mp4",
+    ".webm": "video/webm",
+    ".mov": "video/quicktime",
+}
+
+
+def upload_limit(filename):
+    media = MEDIA.get(Path(filename).suffix.lower(), "")
+    return UPLOAD_MAX if media.startswith(("audio/", "video/")) else 10_000_000
+
+
+def file_fields(filename, content, *, csv_encoding="utf-8"):
+    suffix = Path(filename).suffix.lower()
+    media = MEDIA.get(suffix)
+    if not media:
+        s.fail("unsupported_format", f"暂不支持文件「{filename}」的格式", 422)
+    limit = upload_limit(filename)
+    if not content or len(content) > limit:
+        s.fail("input_too_large", f"「{filename}」不能为空，最大 {limit // 1_000_000} MB", 413)
+    modality = media.split("/")[0]
+    value = None
+    if modality == "image":
+        from PIL import Image
+
+        try:
+            with Image.open(BytesIO(content)) as image:
+                if image.width * image.height > 25_000_000:
+                    s.fail("image_too_large", "图片像素总数不能超过 2500 万", 413)
+                image.verify()
+        except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+            s.fail("invalid_media", f"无法读取图片「{filename}」，请检查文件后重试", 422)
+    elif modality not in {"audio", "video"}:
+        modality = "structured" if suffix in {".json", ".jsonl", ".csv", ".xlsx", ".geojson"} else "text"
+        if suffix not in {".pdf", ".docx", ".xlsx"}:
+            if suffix == ".csv" and csv_encoding not in {"utf-8", "windows-1252"}:
+                s.fail("unsupported_format", "CSV 仅支持 UTF-8 或 Windows-1252 编码", 422)
+            legacy = suffix == ".csv" and csv_encoding == "windows-1252"
+            if legacy:
+                media += ";charset=windows-1252"
+            try:
+                value = content.decode("cp1252" if legacy else "utf-8-sig")
+            except UnicodeDecodeError:
+                s.fail("unsupported_format", f"无法读取「{filename}」，请另存为 UTF-8 后重试", 422)
+            if suffix in {".json", ".geojson"}:
+                try:
+                    value = json.loads(value)
+                    json.dumps(value, ensure_ascii=False, allow_nan=False).encode()
+                except (ValueError, RecursionError):
+                    s.fail("invalid_json", f"「{filename}」的 JSON 格式或数值无效", 422)
+            if legacy or len(content) > 1_900_000:
+                value = None  # Read the verified file on demand instead of copying it into every snapshot.
+    return {"modality": modality, "media_type": media, "content": value}
 
 
 def original_path(project_id, sha256):
@@ -21,7 +103,7 @@ def original_path(project_id, sha256):
         or not re.fullmatch(r"[a-f0-9]{64}", sha256)
     ):
         s.fail("invalid_storage_ref", "原件存储标识无效", 409)
-    local = ROOT / ".local"
+    local = DATA_DIR
     base = local / "knowledge-originals"
     project = base / project_id
     path = project / sha256
@@ -55,14 +137,12 @@ def _verified_file(project_id, metadata, *, uploaded_asset=None):
     _validate_metadata(metadata)
     if uploaded_asset is None:
         path = original_path(project_id, metadata["sha256"])
+        # A frozen report references attachments by SHA-256. Only the administrator's
+        # public package lives in the shared store. Never search another user project.
+        if project_id != s.library.LIBRARY_ID and not path.exists():
+            path = original_path(s.library.LIBRARY_ID, metadata["sha256"])
     else:
-        if not re.fullmatch(r"[0-9a-f]{32}", uploaded_asset["id"]):
-            s.fail("invalid_storage_ref", "上传文件存储标识无效", 409)
-        path = s.ASSET_DIR / uploaded_asset["id"]
-        if str(path) != uploaded_asset.get("content_ref") or any(
-            part.is_symlink() or part.is_junction() for part in (path.parent.parent, path.parent, path)
-        ):
-            s.fail("invalid_storage_ref", "上传文件不在受控存储位置", 409)
+        path = s.asset_file(uploaded_asset)
     try:
         info = path.lstat()
         if not stat.S_ISREG(info.st_mode):

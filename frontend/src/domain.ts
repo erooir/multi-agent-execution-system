@@ -1,6 +1,6 @@
 import type { Item } from "./types.ts";
 const modeLabels: Record<string, string> = {
-  local: "本地演练",
+  local: "本地处理",
   cloud: "模型调用",
   rehearsal: "配置演练 · 非推理结果",
 };
@@ -58,7 +58,29 @@ export const statusNames: Record<string, string> = {
   skipped: "已跳过",
   unsupported: "未支持",
 };
+export function intervalLabel(seconds: number) {
+  if (!Number.isFinite(seconds) || seconds <= 0) return "未设置";
+  for (const [factor, unit] of [
+    [86400, "天"],
+    [3600, "小时"],
+    [60, "分钟"],
+    [1, "秒"],
+  ] as const) {
+    if (seconds % factor === 0) return "每 " + seconds / factor + " " + unit;
+  }
+  return "每 " + seconds + " 秒";
+}
 export const reasonNames: Record<string, string> = {
+  task_case_cleanup_pending: "任务正在完成执行清理，请稍后再删除记录。",
+  invalid_schedule: "计划时间或任务内容有误，请重新设置计划。",
+  schedule_principal_unavailable: "创建计划的账号已停用或没有执行权限。",
+  invalid_timestamp: "时间无效，请重新设置。",
+  offline_policy: "系统当前为离线模式。",
+  worker_unavailable: "后台服务尚未启动。",
+  queue_full: "等待中的任务较多，请稍后重试。",
+  capacity_exceeded: "系统繁忙，请稍后重试。",
+  expired_input: "所选资料已过期，请换用有效资料。",
+  revoked_input: "所选资料已经撤回，请重新选择。",
   data_egress_blocked: "资料未获云端外发授权",
   model_input_too_large: "模型上下文超限，请缩小资料或交付范围",
   model_connection_failed: "无法连接模型服务，请检查网络和代理",
@@ -71,14 +93,14 @@ export const reasonNames: Record<string, string> = {
   model_call_failed: "模型未返回有效响应",
   model_call_limit: "达到任务模型调用次数上限",
   tool_call_limit: "达到本轮工具调用次数上限",
-  model_output_invalid: "模型输出不符合产物契约",
+  model_output_invalid: "模型结果缺少必要内容，请重试或简化交付要求",
   model_output_truncated: "模型输出被截断，请缩小任务范围",
-  ledger_unavailable: "预算账本不可用，云模型调用已关闭",
+  ledger_unavailable: "费用记录暂时无法读取，请检查存储位置和权限后重试",
   no_compatible_agent: "没有匹配且已授权的智能体",
-  capability_version_changed: "冻结的能力版本已不可用，请发布新版本",
+  capability_version_changed: "原任务使用的工具版本已不可用，请重新选择工具",
   mcp_unavailable: "MCP 服务未完成调用",
-  tool_input_invalid: "工具参数或资料字段不符合要求",
-  internal_output_invalid: "上游输出未通过来源或结构检查",
+  tool_input_invalid: "工具参数或资料格式不符合要求",
+  internal_output_invalid: "前一步结果缺少来源或内容不完整",
   insufficient_data: "输入数据不足",
   unsupported_capability: "尚无已验证能力",
   quality_not_met: "未达到质量要求",
@@ -88,6 +110,12 @@ export const reasonNames: Record<string, string> = {
   permission_denied: "权限不足",
   data_revoked: "输入已撤回",
   model_unavailable: "模型不可用",
+};
+export const roles = {
+  requester: "任务用户",
+  admin: "平台管理员",
+  operator: "空间成员",
+  reviewer: "只读用户",
 };
 export const terminal = new Set([
   "succeeded",
@@ -181,6 +209,7 @@ export function taskSummary(tasks: Item[]) {
 }
 export function graphLayout(
   items: Item[],
+  vertical = false,
 ): (Item & { graphId: string; position: { x: number; y: number } })[] {
   const byId = new Map(items.map((n) => [String(n.node_id || n.id), n]));
   const depths = new Map<string, number>();
@@ -197,12 +226,77 @@ export function graphLayout(
     depths.set(id, result);
     return result;
   };
+  const counts = new Map<number, number>();
+  for (const id of byId.keys())
+    counts.set(depth(id), (counts.get(depth(id)) || 0) + 1);
+  const widest = Math.max(1, ...counts.values());
   const lanes = new Map<number, number>();
   return items.map((n) => {
     const id = String(n.node_id || n.id),
       column = depth(id),
       row = lanes.get(column) || 0;
     lanes.set(column, row + 1);
-    return { ...n, graphId: id, position: { x: column * 368, y: row * 224 } };
+    const centered = row + (widest - (counts.get(column) || 1)) / 2;
+    const position = vertical
+      ? { x: centered * 324, y: column * 196 }
+      : { x: column * 330, y: centered * 212 };
+    return { ...n, graphId: id, position };
   });
+}
+
+const mediaExtensions = [
+  ".mp3",
+  ".mp4",
+  ".wav",
+  ".flac",
+  ".mov",
+  ".webm",
+  ".m4a",
+  ".ogg",
+];
+const extensions = [
+  ".txt",
+  ".md",
+  ".csv",
+  ".json",
+  ".jsonl",
+  ".pdf",
+  ".docx",
+  ".xlsx",
+  ".geojson",
+  ".srt",
+  ".vtt",
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".gif",
+  ".webp",
+  ".bmp",
+  ".tif",
+  ".tiff",
+  ...mediaExtensions,
+];
+
+export const uploadAccept = extensions.join(",");
+export function uploadIssue(files: File[], referenceCount = 0): string {
+  if (files.length + referenceCount > 50)
+    return "每次最多提交 50 份资料，请分批添加。";
+  let total = 0;
+  const names = new Set<string>();
+  for (const file of files) {
+    const filename = file.name.toLowerCase();
+    if (names.has(filename))
+      return `已选过同名文件「${file.name}」，请先移除原文件或改名。`;
+    names.add(filename);
+    const extension = filename.match(/\.[^.]+$/)?.[0] || "";
+    if (!extensions.includes(extension))
+      return `暂不支持「${file.name}」的格式。`;
+    if (!file.size) return `「${file.name}」是空文件，请检查后再添加。`;
+    const maxMB = mediaExtensions.includes(extension) ? 128 : 10;
+    if (file.size > maxMB * 1_000_000)
+      return `「${file.name}」太大，此类型每份最多 ${maxMB} MB。`;
+    total += file.size;
+    if (total > 128_000_000) return "一次上传合计最多 128 MB，请分批添加。";
+  }
+  return "";
 }

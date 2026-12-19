@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import sqlite3
 import threading
 import time
@@ -14,6 +13,7 @@ from pathlib import Path
 
 from sqlalchemy import create_engine
 
+from .config import DATA_DIR
 from .identity_records import DMIdentityStore, SQLiteRecords
 from .platform.dameng import database_url
 
@@ -103,12 +103,8 @@ class Store:
         return self.save("audits", {"action": action, "entity": entity, "detail": detail, "user": user})
 
 
-ROOT = Path(__file__).resolve().parents[2]
-DATA_DIR = Path(os.environ.get("WORKBENCH_DATA_DIR", str(ROOT / ".local")))
-
-
 def _identity_store():
-    url = database_url(None, ROOT / ".local" / "platform-v2.sqlite3")
+    url = database_url(None, DATA_DIR / "platform-v2.sqlite3")
     if url.get_backend_name() == "dm":
         DATA_DIR.mkdir(parents=True, exist_ok=True)
         return DMIdentityStore(create_engine(url, pool_pre_ping=True, hide_parameters=True), DATA_DIR)

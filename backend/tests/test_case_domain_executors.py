@@ -153,7 +153,6 @@ def _patch_provider(monkeypatch, rounds, choose=None, decide=None):
 
 def _inputs(db, project, code, tmp_path, monkeypatch):
     monkeypatch.setattr(service, "ASSET_DIR", tmp_path / "assets")
-    monkeypatch.setattr(runtime, "ASSET_ROOT", tmp_path / "assets")
     refs = []
     if code.startswith("G"):
         ids = {}

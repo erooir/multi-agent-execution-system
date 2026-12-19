@@ -146,25 +146,26 @@ async function management(page: Page) {
   return mutations;
 }
 
-test("旧手工和计划仅提供支持的类型，普通任务仍走原接口并提供同项目新入口", async ({
+test("手工流程和定时计划仅提供支持的类型，普通任务沿用原接口并提供同空间新入口", async ({
   page,
 }) => {
   const mutations = await management(page);
   await page
     .getByRole("main")
-    .getByRole("button", { name: "新建任务", exact: true })
+    .getByRole("button", { name: "按已有流程执行", exact: true })
     .click();
   const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("任务类型").selectOption("structured_transform");
   const mode = dialog.getByRole("combobox", { name: "执行模式" });
   await expect(
-    mode.getByRole("option", { name: "本地演练", exact: true }),
+    mode.getByRole("option", { name: "本地处理", exact: true }),
   ).toHaveAttribute("value", "local");
   await expect(
     mode.getByRole("option", { name: "模型调用", exact: true }),
-  ).toHaveJSProperty("disabled", true);
+  ).toHaveCount(0);
   await expect(
     mode.getByRole("option", { name: "配置演练 · 非推理结果", exact: true }),
-  ).toHaveAttribute("value", "rehearsal");
+  ).toHaveCount(0);
   await expect(dialog.getByLabel("任务类型")).toHaveValue(
     "structured_transform",
   );
@@ -172,12 +173,14 @@ test("旧手工和计划仅提供支持的类型，普通任务仍走原接口�
     dialog.locator('option[value="autonomous_analysis"]'),
   ).toHaveCount(0);
   await expect(
-    dialog.getByRole("link", { name: "前往任务工作台新建" }),
+    dialog.getByRole("link", { name: "让系统根据描述规划任务" }),
   ).toHaveAttribute("href", entry);
   await dialog.getByLabel("任务名称", { exact: true }).fill("普通手工任务");
   await dialog.getByLabel("任务目标", { exact: true }).fill("整理合成表格");
   await expect(
-    dialog.getByText(/输入由平台从有效项目来源中检索/),
+    dialog.getByText(
+      /不指定资料时，系统会根据任务目标查找工作空间中可用的资料/,
+    ),
   ).toBeVisible();
   await dialog.getByRole("button", { name: "提交并自动执行" }).click();
   await expect(
@@ -192,8 +195,8 @@ test("旧手工和计划仅提供支持的类型，普通任务仍走原接口�
     task_type: "structured_transform",
     mode: "local",
   });
-  await expect(page.locator(".task-strip")).toContainText("本地演练");
-  await expect(page.locator(".task-summary")).toContainText("本地演练");
+  await expect(page.locator(".task-strip")).toContainText("本地处理");
+  await expect(page.locator(".task-summary")).toContainText("本地处理");
   expect(mutations[1].body).not.toHaveProperty("input_refs");
 
   await page.getByRole("button", { name: "返回任务列表", exact: true }).click();
@@ -202,12 +205,17 @@ test("旧手工和计划仅提供支持的类型，普通任务仍走原接口�
     dialog.locator('option[value="autonomous_analysis"]'),
   ).toHaveCount(0);
   await expect(
-    dialog.getByRole("link", { name: "前往任务工作台新建" }),
+    dialog.getByRole("link", { name: "让系统根据描述规划任务" }),
   ).toHaveAttribute("href", entry);
+  await dialog.getByLabel("任务类型").selectOption("structured_transform");
+  await dialog.getByLabel("每隔").fill("3");
+  await dialog.getByLabel("时间单位").selectOption("3600");
   await dialog.getByLabel("任务名称", { exact: true }).fill("普通计划任务");
   await dialog.getByLabel("任务目标", { exact: true }).fill("定期整理合成表格");
   await expect(
-    dialog.getByText(/输入由平台从有效项目来源中检索/),
+    dialog.getByText(
+      /不指定资料时，系统会根据任务目标查找工作空间中可用的资料/,
+    ),
   ).toBeVisible();
   await dialog.getByRole("button", { name: "创建计划", exact: true }).click();
   await expect(dialog).toHaveCount(0);
@@ -217,6 +225,7 @@ test("旧手工和计划仅提供支持的类型，普通任务仍走原接口�
     "/api/v2/tasks/preflight",
     "/api/v2/schedules",
   ]);
+  expect(mutations[3].body.interval_seconds).toBe(10800);
   expect(mutations[3].body.task_template).toMatchObject({
     project_id: projectId,
     task_type: "structured_transform",
@@ -268,7 +277,9 @@ test("普通任务复制保留类型和资料，仍可通过旧提交接口创�
   await expect(dialog.getByLabel("任务名称", { exact: true })).toHaveValue(
     "普通任务记录（重试）",
   );
-  await expect(dialog.getByText(/复制历史任务时沿用其输入引用/)).toBeVisible();
+  await expect(
+    dialog.getByText(/提交前会重新检查所选资料能否使用/),
+  ).toBeVisible();
   await dialog.getByRole("button", { name: "提交并自动执行" }).click();
   await expect(
     page.getByRole("heading", { name: "普通任务记录（重试）", exact: true }),

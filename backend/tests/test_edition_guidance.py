@@ -35,9 +35,9 @@ async def test_governed_stage_reads_drive_model_inputs_and_reuse_interrupted_nod
         "input_refs": refs,
         "checksums": {item["id"]: item["checksum"] for item in inputs},
     }
-    db.put("projects", {**db.get("projects", project["id"]), "scenario_edition": {"cases": {"B03": case}}})
+    db.put("projects", {**db.get("projects", project["id"]), "case_sources": {"B03": editions.sources(case)}})
     with db.transaction() as tx:
-        editions.provision(tx, project["id"], case)
+        editions.provision(tx, editions.template(case))
     service.create_task(
         task_body(
             project,

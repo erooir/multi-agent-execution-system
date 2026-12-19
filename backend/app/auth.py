@@ -260,7 +260,11 @@ def login(username: str, password: str, response: Response, request: Request | N
 async def get_current_user(request: Request) -> dict:
     if request.method not in ("GET", "HEAD", "OPTIONS"):
         check_origin(request)
-    token = request.cookies.get("workbench_session", "")
+    return await asyncio.to_thread(session_user, request.cookies.get("workbench_session", ""))
+
+
+def session_user(token: str) -> dict:
+    """Validate the session against the current account without a database write lock."""
     record = store.get("sessions", hashlib.sha256(token.encode()).hexdigest()) if token else None
     try:
         valid = record and datetime.fromisoformat(record["expires_at"]) > datetime.now(UTC)
@@ -268,7 +272,6 @@ async def get_current_user(request: Request) -> dict:
         valid = False
     if not valid:
         raise HTTPException(401, "请先登录")
-    await asyncio.to_thread(ensure_users)
     user = store.get("users", record.get("username", ""))
     if not user or not user.get("enabled", True):
         raise HTTPException(401, "账号不可用，请重新登录")
@@ -294,7 +297,6 @@ def logout(request: Request, response: Response) -> dict:
 
 
 def list_users() -> list[dict]:
-    ensure_users()
     return sorted(
         (
             {**_public_user(user), "enabled": user.get("enabled", True), "created_at": user.get("created_at")}
@@ -305,7 +307,7 @@ def list_users() -> list[dict]:
 
 
 def create_user(body: dict, actor: dict) -> dict:
-    """Admin-managed account creation; never self-serve, never another admin."""
+    """Create a non-administrator with a role assigned by an administrator."""
     if actor.get("role") != "admin":
         raise HTTPException(403, "只有管理员可以管理账号")
     if set(body) - {"username", "password", "name", "role"}:
@@ -315,7 +317,7 @@ def create_user(body: dict, actor: dict) -> dict:
     name = _validate_name(body.get("name", "")) or username
     role = body.get("role", "requester")
     if role not in {"requester", "operator", "reviewer"}:
-        raise HTTPException(422, "只能创建研究员或审核员账号，管理员账号不能通过接口创建")
+        raise HTTPException(422, "请选择任务用户、空间成员或只读用户，不能通过接口创建管理员账号")
     ensure_users()
     user = {
         "id": username,

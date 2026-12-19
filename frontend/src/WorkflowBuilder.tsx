@@ -1,15 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   Background,
-  Controls,
   Handle,
   MiniMap,
   MarkerType,
   Position,
   ReactFlow,
   useNodesState,
-  useNodesInitialized,
-  useReactFlow,
   type Node,
 } from "@xyflow/react";
 import {
@@ -21,6 +18,7 @@ import {
   Workflow,
 } from "lucide-react";
 import type { Item } from "./types";
+import { FitCanvas, graphLabels } from "./Graph";
 import { graphLayout, randomId } from "./domain";
 import { Field } from "./ui";
 import ToolParameters from "./ToolParameters";
@@ -43,7 +41,7 @@ function BuilderNode({ data, selected }: any) {
         <div>
           <small>
             步骤 {data.order} ·{" "}
-            {data.structure === "composite" ? "复合智能体" : "元智能体"}
+            {data.structure === "composite" ? "复合智能体" : "单智能体"}
           </small>
           <strong>{data.label || "未命名节点"}</strong>
         </div>
@@ -62,33 +60,6 @@ function BuilderNode({ data, selected }: any) {
   );
 }
 const nodeTypes = { builder: BuilderNode };
-
-function FitCanvas({
-  signature,
-  onReady,
-}: {
-  signature: string;
-  onReady: (signature: string) => void;
-}) {
-  const initialized = useNodesInitialized();
-  const { fitView } = useReactFlow();
-  useEffect(() => {
-    if (!initialized) return;
-    let cancelled = false;
-    const frame = requestAnimationFrame(() => {
-      // Automatic camera motion must finish before handles become interactive.
-      // A transition can move the drop target after a pointer drag has started.
-      void fitView({ padding: 0.2, maxZoom: 1, duration: 0 }).then(() => {
-        if (!cancelled) onReady(signature);
-      });
-    });
-    return () => {
-      cancelled = true;
-      cancelAnimationFrame(frame);
-    };
-  }, [initialized, signature, fitView, onReady]);
-  return null;
-}
 
 export default function WorkflowBuilder({
   nodes,
@@ -279,7 +250,8 @@ export default function WorkflowBuilder({
             colorMode="light"
             nodesConnectable={canvasReady}
             nodesDraggable={canvasReady}
-            minZoom={0.2}
+            ariaLabelConfig={graphLabels}
+            minZoom={0.04}
             maxZoom={1.5}
             onNodeClick={(_, node) => setSelectedId(node.id)}
             onConnect={(connection) =>
@@ -312,13 +284,14 @@ export default function WorkflowBuilder({
               signature={layoutSignature}
               onReady={setFittedSignature}
             />
-            <Controls showInteractive={false} />
-            <MiniMap
-              nodeColor="#aaa7ef"
-              maskColor="#f6f7fbc9"
-              pannable
-              zoomable
-            />
+            {nodes.length > 5 && (
+              <MiniMap
+                nodeColor="#aaa7ef"
+                maskColor="#f6f7fbc9"
+                pannable
+                zoomable
+              />
+            )}
           </ReactFlow>
           {!nodes.length && (
             <div className="builder-canvas-empty">

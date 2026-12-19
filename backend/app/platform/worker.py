@@ -38,73 +38,92 @@ def _admission_busy(exc: OperationalError) -> bool:
     )
 
 
-def schedule_due(repository: Repository, *, current_time: float | None = None) -> int:
-    """Create task and advance its schedule in one DB transaction.
+def _due(schedule, current_time):
+    try:
+        return (
+            timestamp(schedule["next_run_at"]) <= current_time
+            and schedule.get("retry_after", 0) <= current_time
+        )
+    except (KeyError, TypeError, ValueError, OverflowError, OSError):
+        # Re-read malformed metadata under the same lock as a normal trigger.
+        return True
 
-    Missed intervals coalesce to the latest due slot, never an unlimited catch-up
-    storm. Its stable UTC timestamp is part of the task idempotency key.
-    Project/identity rights are rechecked on every trigger, not only on creation.
-    """
+
+def _trigger(tx, schedule, current_time):
+    from . import service
+
+    user = store.get("users", schedule["created_by"]) if schedule.get("created_by") else None
+    if not user or not user.get("enabled", True) or user.get("role") not in {"operator", "admin"}:
+        service.fail("schedule_principal_unavailable", "计划创建人已停用或无权执行")
+    try:
+        due = timestamp(schedule["next_run_at"])
+        interval = int(schedule["interval_seconds"])
+        if interval <= 0:
+            raise ValueError
+        missed = max(0, int((current_time - due) // interval))
+        slot = due + missed * interval
+        slot_iso = datetime.fromtimestamp(slot, UTC).isoformat()
+        next_at = datetime.fromtimestamp(slot + interval, UTC).isoformat()
+        body = dict(schedule["task_template"])
+    except (KeyError, TypeError, ValueError, OverflowError, OSError) as exc:
+        raise service.DomainError("invalid_schedule", "计划时间、间隔或任务内容无效") from exc
+    body["project_id"] = schedule["project_id"]
+    body["idempotency_key"] = f"schedule:{schedule['id']}:{slot_iso}"
+    task = service.create_task(body, user, repository=tx)
+    schedule.update(
+        next_run_at=next_at,
+        last_run_at=slot_iso,
+        last_task_id=task["id"],
+        last_error=None,
+        missed_intervals=missed,
+    )
+    schedule.pop("retry_after", None)
+    tx.event(
+        task["id"],
+        "schedule.triggered",
+        {"schedule_id": schedule["id"], "slot": slot_iso, "missed_intervals": missed},
+    )
+
+
+def schedule_due(repository: Repository, *, current_time: float | None = None) -> int:
+    """Coalesce missed slots and advance each schedule in the same transaction as task creation."""
     from . import service
 
     current_time = time.time() if current_time is None else current_time
     count = 0
-    for schedule in repository.list("schedules", status="enabled"):
-        if timestamp(schedule["next_run_at"]) > current_time:
+    for row in repository.list("schedules", status="enabled"):
+        if not _due(row, current_time):
             continue
         with repository.transaction() as tx:
-            query = select(tables["schedules"]).where(tables["schedules"].c.id == schedule["id"])
             if supports_row_lock(repository.engine):
-                query = query.with_for_update(skip_locked=True)
-            locked = tx.connection.execute(query).first()
-            if locked is None:
+                table = tables["schedules"]
+                query = select(table.c.id).where(table.c.id == row["id"]).with_for_update(skip_locked=True)
+                if not tx.connection.execute(query).first():
+                    continue
+            schedule = tx.get("schedules", row["id"])
+            if not schedule or schedule["status"] != "enabled" or not _due(schedule, current_time):
                 continue
-            schedule = tx.get("schedules", schedule["id"])
-            if schedule["status"] != "enabled" or timestamp(schedule["next_run_at"]) > current_time:
-                continue
-            creator = schedule.get("created_by")
-            user = store.get("users", creator) if creator else None
-            if not user or not user.get("enabled", True) or user.get("role") not in {"operator", "admin"}:
-                schedule.update(status="disabled", last_error="schedule_principal_unavailable")
-                tx.put("schedules", schedule)
-                continue
-            due = timestamp(schedule["next_run_at"])
-            interval = schedule["interval_seconds"]
-            missed = max(0, int((current_time - due) // interval))
-            slot = due + missed * interval
-            slot_iso = datetime.fromtimestamp(slot, UTC).isoformat()
-            body = dict(schedule["task_template"])
-            body["project_id"] = schedule["project_id"]
-            body["idempotency_key"] = f"schedule:{schedule['id']}:{slot_iso}"
             try:
-                task = service.create_task(body, user, repository=tx)
+                _trigger(tx, schedule, current_time)
             except (service.DomainError, ValidationError) as exc:
-                # Persist a safe error and disable invalid definitions rather than
-                # hammering a failing identity/data/policy every polling tick.
-                detail = getattr(exc, "detail", None)
-                code = (
-                    detail.get("code", "schedule_submission_failed")
-                    if isinstance(detail, dict)
-                    else getattr(exc, "code", "schedule_submission_failed")
-                )
-                schedule.update(status="disabled", last_error=code, last_attempt_at=now())
-                tx.put("schedules", schedule)
-                log.warning("Schedule %s disabled: %s", schedule["id"], code)
-                continue
-            schedule.update(
-                next_run_at=datetime.fromtimestamp(slot + interval, UTC).isoformat(),
-                last_run_at=slot_iso,
-                last_task_id=task["id"],
-                last_error=None,
-                missed_intervals=missed,
-            )
+                code = getattr(exc, "code", "invalid_schedule")
+                schedule.update(last_error=code, last_attempt_at=now())
+                if getattr(exc, "status", 400) in {429, 502, 503, 504} or code in {
+                    "ledger_unavailable",
+                    "model_unavailable",
+                    "model_connection_failed",
+                    "model_rate_limited",
+                    "worker_unavailable",
+                    "queue_full",
+                    "capacity_exceeded",
+                }:
+                    schedule["retry_after"] = current_time + 60
+                else:
+                    schedule["status"] = "disabled"
+                log.warning("Schedule %s: %s", schedule["id"], code)
+            else:
+                count += 1
             tx.put("schedules", schedule)
-            tx.event(
-                task["id"],
-                "schedule.triggered",
-                {"schedule_id": schedule["id"], "slot": slot_iso, "missed_intervals": missed},
-            )
-            count += 1
     return count
 
 
@@ -190,7 +209,12 @@ async def run_worker(
                 maintenance = None
             if time.monotonic() - last_heartbeat >= 5:
                 await report("running", list(active.values()))
-                await control(schedule_due, repository, defer_busy=True)
+                try:
+                    await control(schedule_due, repository, defer_busy=True)
+                except Exception as exc:
+                    if once:
+                        raise
+                    log.error("Schedule processing deferred: %s", type(exc).__name__)
                 if intake is None or intake.done():
                     if intake:
                         try:
@@ -252,6 +276,9 @@ async def run_worker(
 
 
 async def _main(args):
+    from . import library
+
+    library.initialize(repo)
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):

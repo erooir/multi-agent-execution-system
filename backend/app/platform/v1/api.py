@@ -79,9 +79,12 @@ def configure(body: pool.Allocation, user=admin) -> pool.Capacity:
     return pool.update(body, user, s.repo)
 
 
-@router.get("/skills", summary="按项目、智能体及技能查目录")
+@router.get("/skills", summary="按智能体与技能查询系统目录")
 def skills(
-    project_id: str, agent_name: str | None = None, skill_name: str | None = None, user=signed_in
+    project_id: str = s.library.LIBRARY_ID,
+    agent_name: str | None = None,
+    skill_name: str | None = None,
+    user=signed_in,
 ) -> list[w.Skill]:
     with s.repo.transaction() as tx:
         return w.catalog(tx, project_id, user, agent_name, skill_name)

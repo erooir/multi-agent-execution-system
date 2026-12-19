@@ -70,7 +70,7 @@ def source_available(tx, task, project):
         return False
     try:
         for asset in task["snapshot"].get("inputs", []):
-            if asset["project_id"] != project:
+            if asset["project_id"] != project and not s.library.scenario_source(asset):
                 return False
             s.verify_frozen_asset(asset, tx.get("data_assets", asset["id"]))
     except s.DomainError:
@@ -78,18 +78,11 @@ def source_available(tx, task, project):
     return True
 
 
-def publication(tx, candidate):
-    """Read the evaluated publication, never an editor's newer draft or a later version."""
+def _qualification(tx, candidate, flow):
     project = candidate["project_id"]
-    if candidate.get("status") != "promoted" or not candidate.get("promoted_workflow_id"):
-        return None
-    wid = candidate["promoted_workflow_id"]
-    flow = tx.get("workflow_versions", wid + ":1")
-    head = tx.get("workflows", wid)
-    if not flow or not head or head["status"] != "published" or head["current_version"] != 1:
-        return None
-    if any(
-        row.get("project_id") != project or row.get("candidate_id") != candidate["id"] for row in (head, flow)
+    if (
+        candidate.get("status") != "promoted"
+        or candidate.get("promoted_workflow_id") != flow["definition_id"]
     ):
         return None
     evaluation = tx.get("evaluations", flow.get("evaluation_id"))
@@ -113,6 +106,63 @@ def publication(tx, candidate):
         # snapshot so withdrawing a holdout sample also withdraws reuse eligibility.
         if not source_available(tx, tx.get("tasks", sample["baseline"]), project):
             return None
+    return {
+        "checksum": flow["checksum"],
+        "checks": [{"name": c["name"], "passed": c["passed"]} for c in evaluation["checks"]],
+        "repairs": verified_repairs(origin),
+        "shape": [list(item) for item in input_shape(origin)],
+        "match": match_key(origin),
+    }
+
+
+def retain_qualifications(tx, project_id, actor):
+    """Keep only a verified receipt for published assets when their workspace is deleted."""
+    for candidate in tx.list("agent_candidates", project_id, status="promoted"):
+        wid = candidate.get("promoted_workflow_id")
+        flow = tx.get("workflow_versions", wid + ":1") if wid else None
+        if (
+            not flow
+            or flow.get("project_id") != s.library.LIBRARY_ID
+            or flow.get("candidate_id") != candidate["id"]
+        ):
+            continue
+        if receipt := _qualification(tx, candidate, flow):
+            tx.put(
+                "audits",
+                {
+                    "id": "qualified-" + candidate["id"],
+                    "project_id": s.library.LIBRARY_ID,
+                    "actor": actor["id"],
+                    "entity_id": wid,
+                    "action": "workflow.qualification_retained",
+                    "detail": receipt,
+                },
+            )
+
+
+def publication(tx, cid, *, lock=False):
+    """Return only the evaluated pins and neutral checks, never the source question or examples."""
+    candidate = tx.get("agent_candidates", cid, for_update=lock)
+    receipt = tx.get("audits", "qualified-" + cid) if not candidate else None
+    if not candidate and not receipt:
+        return None
+    wid = candidate.get("promoted_workflow_id") if candidate else receipt["entity_id"]
+    if not wid:
+        return None
+    flow = tx.get("workflow_versions", wid + ":1")
+    head = tx.get("workflows", wid)
+    if not flow or not head or head["status"] != "published" or head["current_version"] != 1:
+        return None
+    if any(
+        row["project_id"] != s.library.LIBRARY_ID
+        or row.get("candidate_id") != cid
+        or row.get("scope") != "reusable"
+        for row in (head, flow)
+    ):
+        return None
+    qualification = _qualification(tx, candidate, flow) if candidate else receipt["detail"]
+    if not qualification or qualification["checksum"] != flow["checksum"]:
+        return None
     agents = []
     for node in flow["nodes"]:
         aid = node["agent_id"]
@@ -127,8 +177,8 @@ def publication(tx, candidate):
             return None
         if any(
             a.get("scope") != "reusable"
-            or a.get("candidate_id") != candidate["id"]
-            or a.get("project_id") != project
+            or a.get("candidate_id") != cid
+            or a.get("project_id") != s.library.LIBRARY_ID
             for a in (current, version)
         ):
             return None
@@ -137,13 +187,15 @@ def publication(tx, candidate):
         except ValueError:
             return None
         agents.append({**version, "id": aid})
-    return {"flow": flow, "agents": agents, "origin": origin, "evaluation": evaluation}
+    return {"flow": flow, "agents": agents, **qualification}
 
 
 def prior_experience(tx, task, ready_tools, ready_skills):
     agents, lessons, match = {}, [], None
-    for candidate in reversed(tx.list("agent_candidates", task["project_id"], status="promoted")):
-        item = publication(tx, candidate)
+    shape = [list(it) for it in input_shape(task)]
+    key = match_key(task)
+    for flow in reversed(s.library.records(tx, "workflows", scope="reusable", status="published")):
+        item = publication(tx, flow["candidate_id"])
         if not item:
             continue
         if any(
@@ -153,12 +205,11 @@ def prior_experience(tx, task, ready_tools, ready_skills):
         ):
             continue
         agents.update({a["id"]: a for a in item["agents"]})
-        origin = item["origin"]
-        if input_shape(origin) != input_shape(task):
+        if item["shape"] != shape:
             continue
-        if match is None and match_key(origin) == match_key(task):
+        if match is None and item["match"] == key:
             match = item
-        for lesson in verified_repairs(origin):
+        for lesson in item["repairs"]:
             if lesson["guidance"] not in lessons:
                 lessons.append(lesson["guidance"])
     return list(agents.values()), lessons, match

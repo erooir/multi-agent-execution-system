@@ -1,6 +1,19 @@
 # 模型运行说明
 
-## DeepSeek V4.1 Flash（默认）
+## 自动选择模型
+
+新建任务默认在线处理。模型由后端统一选择，请先确认任务涉及的资料允许发往相应服务。
+
+| 启动设置 | 实际行为 |
+| --- | --- |
+| `-ModelRoute auto`（默认） | 只配置一种服务时使用该服务。两种齐全时优先查询千问模型列表，服务不支持列表时检查健康端点。不可用时走 DeepSeek。20 秒后重新判断 |
+| `-DeepSeek` 或 `-ModelRoute deepseek` | 只走 DeepSeek Flash，不接触千问服务器 |
+| `-ModelRoute intranet` | 限定使用内网服务。配置不完整时给出错误，不切到外网 |
+| `-Offline` | 关闭模型外发和探测，本机工具仍可执行 |
+
+环境变量 `HANGZHI_MODEL_ROUTE` 与参数同名取值。选择结果在同一次模型请求及其工具调用期间保持不变。已发送的请求失败时保留计量状态，下一次调用重新判断通道。两个服务必须使用独立密钥。双通道共用并发限额和计量库，千问只记用量。DeepSeek 首次使用没有账本时自动创建，已有账本继续累计。
+
+## DeepSeek V4.1 Flash
 
 API 和 Worker 共用模型网关。模型标识为 `deepseek-flash`，服务端凭据为 `DEEPSEEK_API_KEY_ZX`。在项目根目录使用 `.env.example` 的默认配置，密钥通过服务端环境提供。已有站点沿用原来的业务库和历史预算账本。只有经授权的公开资料可以发往云端。
 
@@ -13,11 +26,11 @@ Windows 开发机切换时，在任务结束后执行以下命令。已完成前
 
 `-DeepSeek` 为本次启动选择 `deepseek-flash`，忽略 `HANGZHI_UPSTREAM_*` 和旧版千问模板在 `.env` 中设置的 32768 上下文限制。需要保留该限制时，可在启动前设置进程环境变量 `HANGZHI_CONTEXT_TOKENS`。若未设置专用凭据，开关允许使用已有的 `DEEPSEEK_API_KEY`。离线策略、公开资料授权与累计预算照常执行。
 
-使用 `scripts/compose.yaml` 时，在启动环境中提供 `DEEPSEEK_API_KEY_ZX`，并将 `HANGZHI_LOCAL_DIR` 指向包含原预算账本的目录。需要通过内网反向代理访问时，将 `HANGZHI_ALLOWED_ORIGINS` 设置为浏览器实际访问的完整来源，包含协议、主机和非默认端口。检查平台的模型配置和最近调用记录，确认提供方为 `deepseek`。
+使用 `scripts/compose.yaml` 时，在启动环境中提供 `DEEPSEEK_API_KEY_ZX`，并将 `HANGZHI_LOCAL_DIR` 指向运行目录。迁移时请保留历史账本。需要通过内网反向代理访问时，将 `HANGZHI_ALLOWED_ORIGINS` 设置为浏览器实际访问的完整来源，包含协议、主机和非默认端口。检查平台的模型配置和最近调用记录，确认提供方为 `deepseek`。
 
 ## 可选的自部署千问模型
 
-模型在 A100 服务器运行，本地只运行原项目。按下面三步配置即可。
+以下是已有 A100 环境的部署示例。只配置 DeepSeek 的机器可跳过本节。
 
 ### 1. 服务器启动模型
 

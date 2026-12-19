@@ -323,6 +323,16 @@
               "type": "string",
               "title": "Project Id"
             }
+          },
+          {
+            "name": "summary",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Summary"
+            }
           }
         ],
         "responses": {
@@ -406,6 +416,56 @@
         "responses": {
           "204": {
             "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v2/task-cases/{case_id}/title": {
+      "put": {
+        "tags": [
+          "User tasks"
+        ],
+        "summary": "Rename",
+        "operationId": "rename_api_v2_task_cases__case_id__title_put",
+        "parameters": [
+          {
+            "name": "case_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Case Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaskRenameInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
           },
           "422": {
             "description": "Validation Error",
@@ -717,6 +777,57 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/InlineSubmissionInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v2/task-cases/{case_id}/materials": {
+      "post": {
+        "tags": [
+          "User tasks"
+        ],
+        "summary": "Add Materials",
+        "description": "Attach authorized files as one owner submission. Integration tokens do not grant UI access.",
+        "operationId": "add_materials_api_v2_task_cases__case_id__materials_post",
+        "parameters": [
+          {
+            "name": "case_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Case Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_add_materials_api_v2_task_cases__case_id__materials_post"
               }
             }
           }
@@ -1398,6 +1509,16 @@
               ],
               "title": "Project Id"
             }
+          },
+          {
+            "name": "include_library",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "title": "Include Library"
+            }
           }
         ],
         "responses": {
@@ -1480,94 +1601,16 @@
           {
             "name": "project_id",
             "in": "query",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": "string",
-              "title": "Project Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
                 }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v2/casework/{case_id}/demo-sample": {
-      "get": {
-        "summary": "Case Demo Sample",
-        "operationId": "case_demo_sample_api_v2_casework__case_id__demo_sample_get",
-        "parameters": [
-          {
-            "name": "case_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Case Id"
-            }
-          },
-          {
-            "name": "project_id",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Project Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CaseDemoSample"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v2/casework/install": {
-      "post": {
-        "summary": "Install Cases",
-        "operationId": "install_cases_api_v2_casework_install_post",
-        "parameters": [
-          {
-            "name": "project_id",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
+              ],
               "title": "Project Id"
             }
           }
@@ -1600,15 +1643,6 @@
         "operationId": "upgrade_case_tools_api_v2_casework_upgrade_post",
         "parameters": [
           {
-            "name": "project_id",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Project Id"
-            }
-          },
-          {
             "name": "case_id",
             "in": "query",
             "required": false,
@@ -1625,6 +1659,60 @@
             }
           }
         ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v2/system-assets/export": {
+      "get": {
+        "summary": "Export Library",
+        "operationId": "export_library_api_v2_system_assets_export_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Package"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v2/system-assets/import": {
+      "post": {
+        "summary": "Import Library",
+        "operationId": "import_library_api_v2_system_assets_import_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Package"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -1876,53 +1964,13 @@
       "get": {
         "summary": "Capability Catalog",
         "operationId": "capability_catalog_api_v2_capabilities_get",
-        "parameters": [
-          {
-            "name": "project_id",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Project Id"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "anyOf": [
-                    {
-                      "$ref": "#/components/schemas/CapabilityCatalog"
-                    },
-                    {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "additionalProperties": true
-                      }
-                    }
-                  ],
-                  "title": "Response Capability Catalog Api V2 Capabilities Get"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/CapabilityCatalog"
                 }
               }
             }
@@ -1934,33 +1982,12 @@
       "get": {
         "summary": "Capability Definitions",
         "operationId": "capability_definitions_api_v2_capability_definitions_get",
-        "parameters": [
-          {
-            "name": "project_id",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Project Id"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {}
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
               }
             }
           }
@@ -2884,6 +2911,22 @@
             "schema": {
               "type": "string",
               "title": "Agent Id"
+            }
+          },
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Id"
             }
           }
         ],
@@ -5033,15 +5076,16 @@
         "tags": [
           "下游对接"
         ],
-        "summary": "按项目、智能体及技能查目录",
+        "summary": "按智能体与技能查询系统目录",
         "operationId": "skills_v1_skills_get",
         "parameters": [
           {
             "name": "project_id",
             "in": "query",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string",
+              "default": "system",
               "title": "Project Id"
             }
           },
@@ -5352,7 +5396,8 @@
           },
           "project_id": {
             "type": "string",
-            "title": "Project Id"
+            "title": "Project Id",
+            "default": "system"
           },
           "name": {
             "type": "string",
@@ -5497,7 +5542,6 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "project_id",
           "name",
           "capabilities"
         ],
@@ -5782,22 +5826,71 @@
         ],
         "title": "AssetInput"
       },
+      "Body_add_materials_api_v2_task_cases__case_id__materials_post": {
+        "properties": {
+          "idempotency_key": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Idempotency Key"
+          },
+          "files": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "contentMediaType": "application/octet-stream"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Files"
+          },
+          "input_refs": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Refs"
+          },
+          "public_confirmed": {
+            "type": "boolean",
+            "title": "Public Confirmed",
+            "default": false
+          },
+          "requirement_id": {
+            "type": "string",
+            "title": "Requirement Id",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "idempotency_key"
+        ],
+        "title": "Body_add_materials_api_v2_task_cases__case_id__materials_post"
+      },
       "Body_import_skill_api_v2_capability_definitions_skills_import_post": {
         "properties": {
           "file": {
             "type": "string",
             "contentMediaType": "application/octet-stream",
             "title": "File"
-          },
-          "project_id": {
-            "type": "string",
-            "title": "Project Id"
           }
         },
         "type": "object",
         "required": [
-          "file",
-          "project_id"
+          "file"
         ],
         "title": "Body_import_skill_api_v2_capability_definitions_skills_import_post"
       },
@@ -6058,89 +6151,6 @@
           "revision"
         ],
         "title": "Capacity"
-      },
-      "CaseDemoDraft": {
-        "properties": {
-          "name": {
-            "type": "string",
-            "title": "Name"
-          },
-          "goal": {
-            "type": "string",
-            "title": "Goal"
-          },
-          "input_refs": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Input Refs"
-          },
-          "max_cost_cny": {
-            "type": "number",
-            "title": "Max Cost Cny"
-          },
-          "max_revisions": {
-            "type": "integer",
-            "title": "Max Revisions"
-          },
-          "deadline_seconds": {
-            "type": "integer",
-            "title": "Deadline Seconds"
-          },
-          "quality": {
-            "$ref": "#/components/schemas/Quality"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "name",
-          "goal",
-          "input_refs",
-          "max_cost_cny",
-          "max_revisions",
-          "deadline_seconds",
-          "quality"
-        ],
-        "title": "CaseDemoDraft"
-      },
-      "CaseDemoSample": {
-        "properties": {
-          "available": {
-            "type": "boolean",
-            "title": "Available"
-          },
-          "verified_task_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Verified Task Id"
-          },
-          "request": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/CaseDemoDraft"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "available",
-          "verified_task_id",
-          "request"
-        ],
-        "title": "CaseDemoSample"
       },
       "ChangeRequest": {
         "properties": {
@@ -6566,7 +6576,8 @@
         "properties": {
           "project_id": {
             "type": "string",
-            "title": "Project Id"
+            "title": "Project Id",
+            "default": "system"
           },
           "business": {
             "type": "string",
@@ -6611,7 +6622,6 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "project_id",
           "business",
           "reason",
           "deliverable",
@@ -6744,7 +6754,8 @@
             "maxLength": 100,
             "minLength": 1,
             "title": "Project Id",
-            "description": "所属项目"
+            "description": "调用方工作空间，可省略",
+            "default": "system"
           },
           "description": {
             "type": "string",
@@ -6777,10 +6788,49 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "project_id",
           "description"
         ],
         "title": "Draft"
+      },
+      "Entry": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Key"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "skill",
+              "agno_toolkit",
+              "agent",
+              "workflow",
+              "skill_workflow"
+            ],
+            "title": "Kind"
+          },
+          "spec": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Spec"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "key",
+          "version",
+          "kind",
+          "spec"
+        ],
+        "title": "Entry"
       },
       "Evidence": {
         "properties": {
@@ -6853,7 +6903,8 @@
         "properties": {
           "project_id": {
             "type": "string",
-            "title": "Project Id"
+            "title": "Project Id",
+            "default": "system"
           },
           "business": {
             "type": "string",
@@ -6891,7 +6942,6 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "project_id",
           "business",
           "reason",
           "deliverable"
@@ -7180,7 +7230,8 @@
             "maxLength": 100,
             "minLength": 1,
             "title": "Project Id",
-            "description": "工作流所属项目"
+            "description": "调用方工作空间。保存后的流程全系统复用",
+            "default": "system"
           },
           "name": {
             "type": "string",
@@ -7220,7 +7271,6 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "project_id",
           "name",
           "nodes",
           "links",
@@ -7245,7 +7295,8 @@
         "properties": {
           "project_id": {
             "type": "string",
-            "title": "Project Id"
+            "title": "Project Id",
+            "default": "system"
           },
           "name": {
             "type": "string",
@@ -7305,7 +7356,6 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "project_id",
           "name",
           "description",
           "url",
@@ -7633,7 +7683,8 @@
         "properties": {
           "project_id": {
             "type": "string",
-            "title": "Project Id"
+            "title": "Project Id",
+            "default": "system"
           },
           "name": {
             "type": "string",
@@ -7683,7 +7734,6 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "project_id",
           "name",
           "transport"
         ],
@@ -7793,7 +7843,8 @@
         "properties": {
           "project_id": {
             "type": "string",
-            "title": "Project Id"
+            "title": "Project Id",
+            "default": "system"
           },
           "name": {
             "type": "string",
@@ -7827,7 +7878,6 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "project_id",
           "name",
           "provider"
         ],
@@ -8074,6 +8124,38 @@
           "public_egress_authorized"
         ],
         "title": "OverviewRequest"
+      },
+      "Package": {
+        "properties": {
+          "format": {
+            "type": "string",
+            "const": "hangzhi.library/1",
+            "title": "Format",
+            "default": "hangzhi.library/1"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/Entry"
+            },
+            "type": "array",
+            "maxItems": 1000,
+            "title": "Entries"
+          },
+          "skipped": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 1000,
+            "title": "Skipped"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "entries"
+        ],
+        "title": "Package"
       },
       "Progress": {
         "properties": {
@@ -8757,7 +8839,8 @@
             "maxLength": 100,
             "minLength": 1,
             "title": "Project Id",
-            "description": "工作流所属项目"
+            "description": "调用方工作空间。保存后的流程全系统复用",
+            "default": "system"
           },
           "name": {
             "type": "string",
@@ -8803,7 +8886,6 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "project_id",
           "name",
           "nodes",
           "links",
@@ -8819,7 +8901,8 @@
             "maxLength": 100,
             "minLength": 1,
             "title": "Project Id",
-            "description": "工作流所属项目"
+            "description": "调用方工作空间。保存后的流程全系统复用",
+            "default": "system"
           },
           "name": {
             "type": "string",
@@ -8890,7 +8973,6 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "project_id",
           "name",
           "nodes",
           "links",
@@ -9136,7 +9218,7 @@
             "maxLength": 100,
             "minLength": 1,
             "title": "Agent Id",
-            "description": "同一项目中已发布的智能体编号"
+            "description": "系统中已发布的智能体编号"
           },
           "agent_version": {
             "type": "integer",
@@ -9321,6 +9403,19 @@
             "type": "array",
             "maxItems": 32,
             "title": "Source Ids"
+          },
+          "scenario_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(custom|[BGT][0-9]{2})$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scenario Id",
+            "description": "场景编号。custom 仅使用任务目标和自选资料，省略时识别明确提到的编号或标题。"
           },
           "data_requirement": {
             "type": "string",
@@ -9602,11 +9697,28 @@
         ],
         "title": "TaskPreflight"
       },
+      "TaskRenameInput": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Title"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "title"
+        ],
+        "title": "TaskRenameInput"
+      },
       "TextAgentRequest": {
         "properties": {
           "project_id": {
             "type": "string",
-            "title": "Project Id"
+            "title": "Project Id",
+            "default": "system"
           },
           "prompt": {
             "type": "string",
@@ -9625,7 +9737,6 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "project_id",
           "prompt",
           "idempotency_key"
         ],
@@ -10499,7 +10610,8 @@
         "properties": {
           "project_id": {
             "type": "string",
-            "title": "Project Id"
+            "title": "Project Id",
+            "default": "system"
           },
           "name": {
             "type": "string",
@@ -10542,7 +10654,6 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "project_id",
           "name",
           "task_type",
           "nodes"

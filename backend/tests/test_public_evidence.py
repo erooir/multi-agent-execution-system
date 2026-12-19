@@ -85,10 +85,10 @@ def test_builtin_dependency_upgrade_preserves_old_versions_and_rejects_changed_i
 ):
     from backend.app.platform import public_evidence
 
-    repo, body, _, _ = fixture
-    pid = body["project_id"]
+    repo, _, _, _ = fixture
+    pid = s.library.LIBRARY_ID
     with repo.transaction() as tx:
-        wid = public_evidence._workflow(tx, pid)
+        wid = public_evidence._workflow(tx)
     aid = pid + "-public-evidence-agent"
     old_agent = deepcopy(repo.get("agent_versions", aid + ":1"))
     old_flow = deepcopy(repo.get("workflow_versions", wid + ":1"))
@@ -101,18 +101,18 @@ def test_builtin_dependency_upgrade_preserves_old_versions_and_rejects_changed_i
 
     monkeypatch.setattr(public_evidence, "freeze_bindings", changed_dependency)
     with repo.transaction() as tx:
-        assert public_evidence._workflow(tx, pid) == wid
+        assert public_evidence._workflow(tx) == wid
     assert repo.get("agents", aid)["current_version"] == 2
     assert repo.get("workflows", wid)["current_version"] == 2
     assert repo.get("agent_versions", aid + ":1") == old_agent
     assert repo.get("workflow_versions", wid + ":1") == old_flow
     with repo.transaction() as tx:
-        public_evidence._workflow(tx, pid)
+        public_evidence._workflow(tx)
     assert repo.get("agents", aid)["current_version"] == 2
     definition = repo.get("agents", aid)
     repo.put("agents", {**definition, "instructions": "unapproved replacement instruction"})
     with repo.transaction() as tx, pytest.raises(s.DomainError) as error:
-        public_evidence._workflow(tx, pid)
+        public_evidence._workflow(tx)
     assert error.value.code == "semantic_profile_changed"
 
 

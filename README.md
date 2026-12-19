@@ -1,27 +1,26 @@
 # 航智智能体管理平台
 
-下游三类场景通过 `/v1` 提交业务任务、查询进度和结果、配置共享并发并编排项目技能。参见[联调指南](docs/DOWNSTREAM_V1.md)与[字段及 JSON 示例](docs/DOWNSTREAM_REFERENCE.md)。
+下游三类场景通过 `/v1` 提交业务任务、查询进度和结果、配置共享并发并编排系统技能。参见[联调指南](docs/DOWNSTREAM_V1.md)与[字段及 JSON 示例](docs/DOWNSTREAM_REFERENCE.md)。
 
 本平台为上游应用执行任务，为管理员提供资产管理与运行监测。上游通过 `POST /api/v2/task-cases` 提交目标，按需指定来源。平台检索项目已授权数据、接收上游回传或直接执行无需资料的任务。上游从 `GET /api/v2/task-cases/{id}/outcome` 读取交付、证据和缺口。机器接入示例见[自主任务接口](docs/AUTONOMOUS_TASKS.md)。
 
-管理员从 [/manage](http://127.0.0.1:8000/manage) 进入管理台。“专家·技能·连接器”用于创建、分类和授权资产，工作台中的“智能体监测”“流程与经验”“资源计量”用于查看真实节点执行、流程复用和模型计量。根路径保留任务联调界面。
+打开[航智](http://127.0.0.1:8000)后直接描述任务。工作台的“新建任务”和首页使用同一个地址。侧栏的空间和任务右侧都有操作菜单。工作空间保存任务、对话、资料及运行记录，所有空间共用一套智能体、场景、工具、技能和可复用流程。管理员可在“设置 → 空间与成员”管理账号和访问权限。
 
 ## 本机启动
 
-主分支默认使用 DeepSeek V4.1 Flash（`deepseek-flash`）。在服务端设置 `DEEPSEEK_API_KEY_ZX`，保留原预算账本。已有千问配置的 Windows 演示机可使用 `-DeepSeek` 在本次启动切换模型。配置方式见[模型运行说明](docs/MODEL_API.md)。
-
-正式入口使用自托管 Agno AgentOS、达梦 DM8 和独立 Worker。已配置的 Windows 开发机运行以下命令，然后访问 [本机工作台](http://127.0.0.1:8000)。资料授权与模型访问由统一网关检查。
+Windows 依赖就绪后双击 `start-hangzhi.bat`，或在项目根目录执行以下命令。启动器按需构建前端，启动 API 和独立 Worker。已配置本机 DM8 开发实例时会识别或启动该实例。新机器没有配置数据库时先使用本机 SQLite。指定了达梦连接的部署只连接原库。
 
 ```powershell
-./scripts/start_dm8_dev.ps1
-./scripts/start.ps1 -SkipBuild -DeepSeek
+./scripts/start.ps1 -BuildIfNeeded
 ```
 
-后续隔离部署执行 `./scripts/start.ps1 -SkipBuild -Offline`，也可由部署环境指定 `HANGZHI_OFFLINE=true`。切换时先停 API 和 Worker，再按目标策略启动。已在环境中设置离线时，可显式用 `-Offline:$false` 启动受控云模式。界面右上角显示实际生效策略。
+在线任务默认自动选择可用模型。只用 DeepSeek 时在服务端设置 `DEEPSEEK_API_KEY_ZX` 即可。若同时配置了自部署千问，自动模式优先使用可用的千问服务，故障时切到 DeepSeek。只允许内网处理的环境请指定 `-ModelRoute intranet`。本次只用 Flash 可指定 `-DeepSeek`。详见[模型运行说明](docs/MODEL_API.md)。
+
+后续隔离部署执行 `./scripts/start.ps1 -SkipBuild -Offline`，也可由部署环境指定 `HANGZHI_OFFLINE=true`。切换时先停 API 和 Worker，再按目标策略启动。已在环境中设置离线时，可显式用 `-Offline:$false` 启动受控云模式。“设置”显示当前模型、选择原因和服务状态。
 
 用例审核未通过时，详情页的“流程调整记录”展示具体失败原因、采用的操作和复核结果。跨任务自动维护可在 Windows 启动时加 `-AutoImprove`；“评测与改进”显示在线 Worker 的实际开关。独立留出资料的重放达到晋升门槛后，后续任务才使用新版本。
 
-新机器准备 Python 3.12、Node.js 22、构建好的前端、相应平台的离线依赖、授权的达梦实例以及机构发放的连接凭据。联网准备机可执行下列操作。目标机器从内网或介质安装经核对的依赖，使用专用达梦应用 schema。初始化、连接检查和迁移步骤见[达梦运行手册](docs/DAMENG.md)。
+新机器准备 Python 3.12 和 Node.js 22。正式部署另需授权的达梦实例和连接凭据。联网准备机可执行下列操作。目标机器从内网或介质安装经核对的依赖，使用专用达梦应用 schema。初始化、连接检查和迁移步骤见[达梦运行手册](docs/DAMENG.md)。
 
 ```powershell
 uv sync --frozen --all-extras --python 3.12
@@ -38,7 +37,7 @@ npm.cmd --prefix frontend run build
 - 项目权限、项目目录检索与任务级上游资料推送、来源版本、有效期、撤回、精确来源片段记忆与知识检索。
 - 任务幂等、冻结执行图、租约与心跳、接管隔离、检查点、取消、截止时间和事件续传。
 - 真实 JSON/CSV 整理、精确文本片段、Pillow 图片文件检查；云文本分析经过统一预算网关和独立自动评审。
-- 使用 Agno 原生 Toolkit、MCPTools 与 LocalSkills/Skills 接入外部能力，支持纯文档 Skill 导入、只读 HTTP JSON Tool、stdio 与 Streamable HTTP MCP、不可变版本和项目授权。
+- 使用 Agno 原生 Toolkit、MCPTools 与 LocalSkills/Skills 接入外部能力，支持纯文档 Skill 导入、只读 HTTP JSON Tool、stdio 与 Streamable HTTP MCP、不可变版本和明确的工具授权。
 - 本地 RapidOCR/ONNX 图片文字识别，输出区域和真实置信度；`deepseek-flash` 云视觉理解及独立视觉评审。
 - 能力接入管理页、显式工具授权、图片预览、OCR/视觉产物和原生调用追溯。
 - 有界修订、明确失败和部分交付；日历间隔计划持久运行。
@@ -46,15 +45,17 @@ npm.cmd --prefix frontend run build
 - 中文管理台，智能体与任务互相跳转，产物、事件、模型用量和 Worker 状态均来自后端。
 - 历史账本保护、SQLite一致性备份恢复、带哈希的公开源码/静态资源封装和 Linux/Podman 部署输入。
 
-内置目录包含 30 项工具和 12 个文档技能包。管理台按能力版本展示项目内授权它的智能体，以及近七天实际执行工具或读取技能的记录。扩展能力和适用条件见[工具与技能说明](docs/SCRIPT_SANDBOX.md)。
+内置目录包含 30 项工具和 12 个文档技能包。管理台按能力版本展示获准使用它的系统智能体，以及近七天实际执行工具或读取技能的记录。扩展能力和适用条件见[工具与技能说明](docs/SCRIPT_SANDBOX.md)。
 
 ## 能力边界
 
-“用例研判”提供 30 项任务契约。每个项目可安装 32 个版本化专员、30 个三节点流程。平台支持本地文件解析、OCR、带时间码的语音转写、受约束的图像比较、空间计算、证据核验和中文成果包。完整参考验收按可信来源清单校验，缩小输入须标记为样本。对未提供的底图、坐标、术语映射或观测记录，报告注明具体缺口。参考任务与实测边界见[用例操作手册](docs/CASEWORK.md)和[验证记录](docs/VALIDATION.md)。
+内置 30 个场景，共用资料核对和独立审核两个岗位，另配 30 个分析专员。加上 7 个通用智能体，空库共有 39 个智能体、37 个流程。在“场景分析”中选择一个场景即可带入任务要求。没有登记配套原件时仍能使用自己的资料。详见[场景操作手册](docs/CASEWORK.md)。
+
+换电脑继续使用同一个服务即可看到原来的系统资产。若部署一套独立的新库，可用“设置 → 系统资产”迁移已发布的自定义资产。任务记录、原始文件和密钥另行迁移。详见[改进记录](docs/PRODUCT_CHANGES.md)和[运行与恢复](docs/OPERATIONS.md)。
 
 通用任务另支持本地 RapidOCR 和云视觉理解。外部能力优先使用 Agno 原生 Toolkit、MCPTools、LocalSkills/Skills 与 Function；Skill 仅开放文档与参考资料，外部 Tool/MCP 仅开放管理员授权的只读、无未知按次费用服务，不提供任意代码执行、外部写操作或运行时下载。新依赖下的完整离线镜像、目标硬件、容量与时限验收需要实际部署环境。
 
-所有付费模型流量只经过 backend/app/model_gateway.py。累计项目预算为300元，继续使用原 .local/budget.sqlite3；该账本缺失时关闭付费调用，禁止创建新账本绕过历史。模型密钥只从服务端环境读取。私有方案、交接材料、Office、数据与报告不进入 Git。
+所有付费模型流量只经过 `backend/app/model_gateway.py`。累计预算 300 元。有历史账本时沿用原记录，新环境首次自动创建。损坏的账本保留原件，暂停计费请求，其他功能仍可用。模型密钥只从服务端环境读取。私有方案、交接材料、Office、数据与报告不进入 Git。
 
 ## 验证与文档
 

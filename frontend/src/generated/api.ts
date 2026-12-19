@@ -177,6 +177,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/task-cases/{case_id}/title": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Rename */
+        put: operations["rename_api_v2_task_cases__case_id__title_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/task-cases/{case_id}/runs/{task_id}": {
         parameters: {
             query?: never;
@@ -290,6 +307,26 @@ export interface paths {
         put?: never;
         /** Ingest */
         post: operations["ingest_api_v2_task_cases__case_id__ingest_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/task-cases/{case_id}/materials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Materials
+         * @description Attach authorized files as one owner submission. Integration tokens do not grant UI access.
+         */
+        post: operations["add_materials_api_v2_task_cases__case_id__materials_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -612,40 +649,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v2/casework/{case_id}/demo-sample": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Case Demo Sample */
-        get: operations["case_demo_sample_api_v2_casework__case_id__demo_sample_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v2/casework/install": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Install Cases */
-        post: operations["install_cases_api_v2_casework_install_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v2/casework/upgrade": {
         parameters: {
             query?: never;
@@ -657,6 +660,40 @@ export interface paths {
         put?: never;
         /** Upgrade Case Tools */
         post: operations["upgrade_case_tools_api_v2_casework_upgrade_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/system-assets/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export Library */
+        get: operations["export_library_api_v2_system_assets_export_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/system-assets/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Import Library */
+        post: operations["import_library_api_v2_system_assets_import_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1976,7 +2013,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 按项目、智能体及技能查目录 */
+        /** 按智能体与技能查询系统目录 */
         get: operations["skills_v1_skills_get"];
         put?: never;
         post?: never;
@@ -2058,7 +2095,10 @@ export interface components {
         /** AgentInput */
         AgentInput: {
             management_profile?: components["schemas"]["ManagementProfile"] | null;
-            /** Project Id */
+            /**
+             * Project Id
+             * @default system
+             */
             project_id: string;
             /** Name */
             name: string;
@@ -2238,12 +2278,29 @@ export interface components {
             /** Expires At */
             expires_at?: string | null;
         };
+        /** Body_add_materials_api_v2_task_cases__case_id__materials_post */
+        Body_add_materials_api_v2_task_cases__case_id__materials_post: {
+            /** Idempotency Key */
+            idempotency_key: string;
+            /** Files */
+            files?: string[] | null;
+            /** Input Refs */
+            input_refs?: string[] | null;
+            /**
+             * Public Confirmed
+             * @default false
+             */
+            public_confirmed: boolean;
+            /**
+             * Requirement Id
+             * @default
+             */
+            requirement_id: string;
+        };
         /** Body_import_skill_api_v2_capability_definitions_skills_import_post */
         Body_import_skill_api_v2_capability_definitions_skills_import_post: {
             /** File */
             file: string;
-            /** Project Id */
-            project_id: string;
         };
         /** Body_ingest_upload_api_v2_task_cases__case_id__ingest_upload_post */
         Body_ingest_upload_api_v2_task_cases__case_id__ingest_upload_post: {
@@ -2368,30 +2425,6 @@ export interface components {
              * @description 当前版本，未配置为 0
              */
             revision: string;
-        };
-        /** CaseDemoDraft */
-        CaseDemoDraft: {
-            /** Name */
-            name: string;
-            /** Goal */
-            goal: string;
-            /** Input Refs */
-            input_refs: string[];
-            /** Max Cost Cny */
-            max_cost_cny: number;
-            /** Max Revisions */
-            max_revisions: number;
-            /** Deadline Seconds */
-            deadline_seconds: number;
-            quality: components["schemas"]["Quality"];
-        };
-        /** CaseDemoSample */
-        CaseDemoSample: {
-            /** Available */
-            available: boolean;
-            /** Verified Task Id */
-            verified_task_id: string | null;
-            request: components["schemas"]["CaseDemoDraft"] | null;
         };
         /** ChangeRequest */
         ChangeRequest: {
@@ -2580,7 +2613,10 @@ export interface components {
         };
         /** ConfirmInterview */
         ConfirmInterview: {
-            /** Project Id */
+            /**
+             * Project Id
+             * @default system
+             */
             project_id: string;
             /**
              * Business
@@ -2672,7 +2708,8 @@ export interface components {
         Draft: {
             /**
              * Project Id
-             * @description 所属项目
+             * @description 调用方工作空间，可省略
+             * @default system
              */
             project_id: string;
             /**
@@ -2691,6 +2728,22 @@ export interface components {
              * @default false
              */
             public_egress_authorized: boolean;
+        };
+        /** Entry */
+        Entry: {
+            /** Key */
+            key: string;
+            /** Version */
+            version: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "skill" | "agno_toolkit" | "agent" | "workflow" | "skill_workflow";
+            /** Spec */
+            spec: {
+                [key: string]: unknown;
+            };
         };
         /** Evidence */
         Evidence: {
@@ -2731,7 +2784,10 @@ export interface components {
         };
         /** ExpertInterview */
         ExpertInterview: {
-            /** Project Id */
+            /**
+             * Project Id
+             * @default system
+             */
             project_id: string;
             /**
              * Business
@@ -2873,7 +2929,8 @@ export interface components {
         Graph: {
             /**
              * Project Id
-             * @description 工作流所属项目
+             * @description 调用方工作空间。保存后的流程全系统复用
+             * @default system
              */
             project_id: string;
             /**
@@ -2904,7 +2961,10 @@ export interface components {
         };
         /** HttpToolInput */
         HttpToolInput: {
-            /** Project Id */
+            /**
+             * Project Id
+             * @default system
+             */
             project_id: string;
             /** Name */
             name: string;
@@ -3067,7 +3127,10 @@ export interface components {
         };
         /** McpServerInput */
         McpServerInput: {
-            /** Project Id */
+            /**
+             * Project Id
+             * @default system
+             */
             project_id: string;
             /** Name */
             name: string;
@@ -3131,7 +3194,10 @@ export interface components {
         };
         /** NativeToolkitInput */
         NativeToolkitInput: {
-            /** Project Id */
+            /**
+             * Project Id
+             * @default system
+             */
             project_id: string;
             /** Name */
             name: string;
@@ -3240,6 +3306,19 @@ export interface components {
              * @description 可选的资料图号、图斑编号或文字描述
              */
             reference?: string | null;
+        };
+        /** Package */
+        Package: {
+            /**
+             * Format
+             * @default hangzhi.library/1
+             * @constant
+             */
+            format: "hangzhi.library/1";
+            /** Entries */
+            entries: components["schemas"]["Entry"][];
+            /** Skipped */
+            skipped?: string[];
         };
         /** Progress */
         Progress: {
@@ -3536,7 +3615,8 @@ export interface components {
         Revision: {
             /**
              * Project Id
-             * @description 工作流所属项目
+             * @description 调用方工作空间。保存后的流程全系统复用
+             * @default system
              */
             project_id: string;
             /**
@@ -3569,7 +3649,8 @@ export interface components {
         Saved: {
             /**
              * Project Id
-             * @description 工作流所属项目
+             * @description 调用方工作空间。保存后的流程全系统复用
+             * @default system
              */
             project_id: string;
             /**
@@ -3741,7 +3822,7 @@ export interface components {
             label: string;
             /**
              * Agent Id
-             * @description 同一项目中已发布的智能体编号
+             * @description 系统中已发布的智能体编号
              */
             agent_id: string;
             /**
@@ -3843,6 +3924,11 @@ export interface components {
             output_requirements: string;
             /** Source Ids */
             source_ids?: string[];
+            /**
+             * Scenario Id
+             * @description 场景编号。custom 仅使用任务目标和自选资料，省略时识别明确提到的编号或标题。
+             */
+            scenario_id?: string | null;
             /**
              * Data Requirement
              * @default auto
@@ -3962,9 +4048,17 @@ export interface components {
             warnings?: string[];
             knowledge_scope?: components["schemas"]["ProjectKnowledgeScope"] | null;
         };
+        /** TaskRenameInput */
+        TaskRenameInput: {
+            /** Title */
+            title: string;
+        };
         /** TextAgentRequest */
         TextAgentRequest: {
-            /** Project Id */
+            /**
+             * Project Id
+             * @default system
+             */
             project_id: string;
             /** Prompt */
             prompt: string;
@@ -4320,7 +4414,10 @@ export interface components {
         };
         /** WorkflowInput */
         WorkflowInput: {
-            /** Project Id */
+            /**
+             * Project Id
+             * @default system
+             */
             project_id: string;
             /** Name */
             name: string;
@@ -4618,6 +4715,7 @@ export interface operations {
         parameters: {
             query: {
                 project_id: string;
+                summary?: boolean;
             };
             header?: never;
             path?: never;
@@ -4726,6 +4824,41 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rename_api_v2_task_cases__case_id__title_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TaskRenameInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
             };
             /** @description Validation Error */
             422: {
@@ -4942,6 +5075,41 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["InlineSubmissionInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_materials_api_v2_task_cases__case_id__materials_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_add_materials_api_v2_task_cases__case_id__materials_post"];
             };
         };
         responses: {
@@ -5427,6 +5595,7 @@ export interface operations {
             query?: {
                 scope?: "all" | "current";
                 project_id?: string | null;
+                include_library?: boolean;
             };
             header?: never;
             path?: never;
@@ -5509,72 +5678,8 @@ export interface operations {
     };
     case_catalog_api_v2_casework_catalog_get: {
         parameters: {
-            query: {
-                project_id: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    case_demo_sample_api_v2_casework__case_id__demo_sample_get: {
-        parameters: {
-            query: {
-                project_id: string;
-            };
-            header?: never;
-            path: {
-                case_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CaseDemoSample"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    install_cases_api_v2_casework_install_post: {
-        parameters: {
-            query: {
-                project_id: string;
+            query?: {
+                project_id?: string | null;
             };
             header?: never;
             path?: never;
@@ -5604,8 +5709,7 @@ export interface operations {
     };
     upgrade_case_tools_api_v2_casework_upgrade_post: {
         parameters: {
-            query: {
-                project_id: string;
+            query?: {
                 case_id?: string | null;
             };
             header?: never;
@@ -5613,6 +5717,59 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_library_api_v2_system_assets_export_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Package"];
+                };
+            };
+        };
+    };
+    import_library_api_v2_system_assets_import_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Package"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -5817,9 +5974,7 @@ export interface operations {
     };
     capability_catalog_api_v2_capabilities_get: {
         parameters: {
-            query?: {
-                project_id?: string | null;
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;
@@ -5832,27 +5987,14 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CapabilityCatalog"] | {
-                        [key: string]: unknown;
-                    }[];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["CapabilityCatalog"];
                 };
             };
         };
     };
     capability_definitions_api_v2_capability_definitions_get: {
         parameters: {
-            query: {
-                project_id: string;
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;
@@ -5866,15 +6008,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -6620,7 +6753,9 @@ export interface operations {
     };
     instances_api_v2_agents__agent_id__instances_get: {
         parameters: {
-            query?: never;
+            query?: {
+                project_id?: string | null;
+            };
             header?: never;
             path: {
                 agent_id: string;
@@ -8394,8 +8529,8 @@ export interface operations {
     };
     skills_v1_skills_get: {
         parameters: {
-            query: {
-                project_id: string;
+            query?: {
+                project_id?: string;
                 agent_name?: string | null;
                 skill_name?: string | null;
             };

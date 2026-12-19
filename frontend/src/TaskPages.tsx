@@ -3,21 +3,24 @@ import {
   ArrowLeft,
   CalendarClock,
   Download,
-  ExternalLink,
   Plus,
-  RefreshCw,
   Search,
   Square,
   Trash2,
 } from "lucide-react";
-import { api, ApiError, idPath, post, remove } from "./api";
-import { reasonNames, taskTypes, terminal, time } from "./domain";
+import { api, ApiError, idPath, post } from "./api";
+import {
+  reasonNames,
+  taskTypes,
+  terminal,
+  time,
+  intervalLabel,
+} from "./domain";
 import type { Item, Mutation, Notify } from "./types";
 import { NodeExecutionFacts, ToolCallDialog, ToolCalls } from "./TaskToolTrace";
 import { roundNodes } from "./taskTraceModel";
 import {
   Badge,
-  Confirm,
   Empty,
   ErrorLine,
   JsonView,
@@ -26,24 +29,38 @@ import {
   SectionTitle,
   Tabs,
 } from "./ui";
+import {
+  runRow,
+  TaskMenu,
+  type RowTask,
+  type TaskAction,
+} from "./WorkspaceActions";
+import { scenarioStatus } from "./taskCases";
 import { TaskForm, editionDraft } from "./Forms";
 import Graph from "./Graph";
 import { modeName } from "./domain";
-import { ArtifactContent, CasePackageDownload, QualityView } from "./ResultViews";
+import {
+  ArtifactContent,
+  CasePackageDownload,
+  QualityView,
+} from "./ResultViews";
 import { durationLabel, elapsedSeconds, taskTokenUsage } from "./resultModel";
 import TaskSummary from "./TaskSummary";
 import AgentCollaboration from "./AgentCollaboration";
 type Props = {
   projectId: string;
   offline: boolean;
-  tasks: Item[];
   assets: Item[];
+  tasks: RowTask[];
+  onRow: (row: RowTask) => void;
+  onAction: (action: TaskAction) => void;
   agents: Item[];
   workflows: Item[];
   schedules: Item[];
   canEdit: boolean;
   mutate: Mutation;
   notify: Notify;
+  onNewTask: () => void;
   selectedId: string | null;
   onSelect: (id: string | null) => void;
   onAgent: (id: string) => void;
@@ -52,8 +69,10 @@ type Props = {
 export default function TasksPage({
   projectId,
   offline,
-  tasks,
   assets,
+  tasks,
+  onRow,
+  onAction,
   agents,
   workflows,
   schedules,
@@ -61,6 +80,7 @@ export default function TasksPage({
   mutate,
   notify,
   selectedId,
+  onNewTask,
   onSelect,
   onAgent,
   onTaskUpdated,
@@ -69,17 +89,16 @@ export default function TasksPage({
     [copy, setCopy] = useState<Item | undefined>(),
     [tab, setTab] = useState("tasks"),
     [search, setSearch] = useState(""),
-    [status, setStatus] = useState("all"),
-    [deleting, setDeleting] = useState<Item | null>(null);
+    [status, setStatus] = useState("all");
   const list = tasks.filter(
     (t) =>
       (status === "all" ||
         (status === "active"
-          ? !terminal.has(t.status)
-          : t.status === status)) &&
-      `${t.name || t.request?.name || ""} ${t.id}`
-        .toLowerCase()
-        .includes(search.toLowerCase()),
+          ? t.active
+          : status === "waiting"
+            ? !t.active && !terminal.has(t.status)
+            : t.status === status)) &&
+      `${t.title} ${t.id}`.toLowerCase().includes(search.toLowerCase()),
   );
   if (selectedId)
     return (
@@ -88,7 +107,7 @@ export default function TasksPage({
         id={selectedId}
         agents={agents}
         canEdit={canEdit}
-        mutate={mutate}
+        onAction={onAction}
         notify={notify}
         onBack={() => onSelect(null)}
         onAgent={onAgent}
@@ -105,22 +124,24 @@ export default function TasksPage({
       <SectionTitle
         eyebrow="TASK OPERATIONS"
         title="任务中心"
-        description="从受理到自动评审、有限修订与交付，所有状态来自持久执行记录。"
+        description="查看当前工作空间的任务和定时计划。"
         actions={
           <>
             {canEdit && (
               <>
-                <button onClick={() => setCreate("schedule")}>
-                  <CalendarClock size={18} />
-                  创建计划
-                </button>
                 <button
-                  className="primary"
                   onClick={() => {
                     setCopy(undefined);
                     setCreate("task");
                   }}
                 >
+                  按已有流程执行
+                </button>
+                <button onClick={() => setCreate("schedule")}>
+                  <CalendarClock size={18} />
+                  创建计划
+                </button>
+                <button className="primary" onClick={onNewTask}>
                   <Plus size={18} />
                   新建任务
                 </button>
@@ -133,8 +154,8 @@ export default function TasksPage({
         value={tab}
         onChange={setTab}
         items={[
-          { id: "tasks", label: `执行任务 · ${tasks.length}` },
-          { id: "schedules", label: `持久计划 · ${schedules.length}` },
+          { id: "tasks", label: `全部任务 · ${tasks.length}` },
+          { id: "schedules", label: `定时计划 · ${schedules.length}` },
         ]}
       />
       {tab === "tasks" ? (
@@ -144,7 +165,7 @@ export default function TasksPage({
               <Search size={17} />
               <input
                 aria-label="搜索任务"
-                placeholder="搜索名称或任务 ID"
+                placeholder="搜索任务名称或编号"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />
@@ -156,6 +177,7 @@ export default function TasksPage({
             >
               <option value="all">全部状态</option>
               <option value="active">进行中</option>
+              <option value="waiting">等待补充资料或确认</option>
               <option value="succeeded">成功</option>
               <option value="partial">部分交付</option>
               <option value="failed">失败</option>
@@ -169,57 +191,47 @@ export default function TasksPage({
                   <thead>
                     <tr>
                       <th>任务</th>
-                      <th>类型 / 模式</th>
-                      <th>持久状态</th>
+                      <th>处理方式</th>
+                      <th>状态</th>
                       <th>创建时间</th>
-                      <th>修订</th>
+                      <th>修订次数</th>
                       <th />
                     </tr>
                   </thead>
                   <tbody>
                     {list.map((t) => (
-                      <tr key={t.id}>
+                      <tr key={t.kind + "/" + t.id}>
                         <td>
                           <button
                             className="text-button"
-                            onClick={() => onSelect(t.id)}
+                            title={t.id}
+                            onClick={() => onRow(t)}
                           >
-                            {t.name || t.request?.name || t.id}
+                            {t.title}
                           </button>
-                          <small className="mono">{t.id}</small>
                         </td>
                         <td>
-                          {taskTypes[t.request?.task_type || t.task_type] ||
-                            "—"}
-                          <small>{modeName(t.request?.mode || t.mode)}</small>
+                          {t.kind === "case"
+                            ? "自动分析"
+                            : taskTypes[t.type || ""] || "任务"}
+                          <small>{modeName(t.mode || "")}</small>
                         </td>
                         <td>
-                          <Badge status={t.status} />
-                          {t.reason_code && (
+                          <Badge status={t.status}>{t.statusLabel}</Badge>
+                          {t.reason && reasonNames[t.reason] && (
                             <small className="reason">
-                              {reasonNames[t.reason_code] || t.reason_code}
+                              {reasonNames[t.reason]}
                             </small>
                           )}
                         </td>
-                        <td>{time(t.created_at)}</td>
-                        <td>{t.revision ?? 0}</td>
+                        <td>{time(t.createdAt)}</td>
+                        <td>{t.revision ?? "—"}</td>
                         <td>
-                          <button
-                            className="icon-button"
-                            aria-label={`查看任务 ${t.name || t.id}`}
-                            onClick={() => onSelect(t.id)}
-                          >
-                            <ExternalLink size={17} />
-                          </button>
-                          {canEdit && terminal.has(t.status) && (
-                            <button
-                              className="icon-button danger"
-                              aria-label={`删除任务 ${t.name || t.request?.name || t.id}`}
-                              onClick={() => setDeleting(t)}
-                            >
-                              <Trash2 size={17} />
-                            </button>
-                          )}
+                          <TaskMenu
+                            task={t}
+                            canEdit={canEdit}
+                            onAction={onAction}
+                          />
                         </td>
                       </tr>
                     ))}
@@ -229,12 +241,7 @@ export default function TasksPage({
             ) : (
               <Empty
                 title="暂无符合条件的任务"
-                description="选取已登记的数据，设置目标、质量规则和资源上限，提交后自动执行。"
-                action={
-                  canEdit && (
-                    <button onClick={() => setCreate("task")}>创建任务</button>
-                  )
-                }
+                description="新建任务后，在这里查看执行情况。"
               />
             )}
           </Panel>
@@ -247,8 +254,8 @@ export default function TasksPage({
                 <thead>
                   <tr>
                     <th>计划名称</th>
-                    <th>间隔 / 时区</th>
-                    <th>下次触发</th>
+                    <th>执行间隔</th>
+                    <th>下次执行</th>
                     <th>状态</th>
                     <th>操作</th>
                   </tr>
@@ -263,11 +270,36 @@ export default function TasksPage({
                         </small>
                       </td>
                       <td>
-                        {s.interval_seconds} 秒<small>{s.timezone}</small>
+                        {intervalLabel(s.interval_seconds)}
+                        {s.last_task_id && (
+                          <button
+                            className="link"
+                            onClick={() => onSelect(s.last_task_id)}
+                          >
+                            最近的任务
+                          </button>
+                        )}
                       </td>
-                      <td>{time(s.next_run_at)}</td>
+                      <td>
+                        {s.status === "disabled"
+                          ? "已暂停"
+                          : time(
+                              s.retry_after
+                                ? s.retry_after * 1000
+                                : s.next_run_at,
+                            )}
+                        {s.status !== "disabled" && !!s.retry_after && (
+                          <small>稍后自动重试</small>
+                        )}
+                      </td>
                       <td>
                         <Badge status={s.status} />
+                        {s.last_error && (
+                          <small className="error-line">
+                            {reasonNames[s.last_error] ||
+                              "请检查计划设置和资料访问权限。"}
+                          </small>
+                        )}
                       </td>
                       <td>
                         {canEdit && (
@@ -297,26 +329,11 @@ export default function TasksPage({
             </div>
           ) : (
             <Empty
-              title="暂无持久计划"
-              description="为周期性数据整理建立计划。触发、去重与下次运行时间由服务端保存。"
-              action={
-                canEdit && (
-                  <button onClick={() => setCreate("schedule")}>
-                    创建计划
-                  </button>
-                )
-              }
+              title="暂无定时计划"
+              description="需要定期整理资料时，点击上方的创建计划。关闭页面后计划仍会执行。"
             />
           )}
         </Panel>
-      )}
-      {deleting && (
-        <DeleteTaskConfirm
-          task={deleting}
-          mutate={mutate}
-          onClose={() => setDeleting(null)}
-          onDeleted={() => setDeleting(null)}
-        />
       )}
       {create && (
         <TaskForm
@@ -337,7 +354,11 @@ export default function TasksPage({
     </>
   );
 }
-function CopyTaskButton({ task, onCopy, notify }: {
+function CopyTaskButton({
+  task,
+  onCopy,
+  notify,
+}: {
   task: Item;
   onCopy: (request: Item) => void;
   notify: Notify;
@@ -356,7 +377,8 @@ function CopyTaskButton({ task, onCopy, notify }: {
       setLoading(true);
       try {
         const catalog = await api<Item[]>(
-          "/v2/casework/catalog?project_id=" + encodeURIComponent(task.project_id),
+          "/v2/casework/catalog?project_id=" +
+            encodeURIComponent(task.project_id),
           { signal: controller.signal },
         );
         if (controller.signal.aborted) return;
@@ -365,9 +387,12 @@ function CopyTaskButton({ task, onCopy, notify }: {
           const current = published.find((row) => row.id === request.case_id);
           const original = new Set(request.input_refs || []);
           const inputs: string[] = current?.case_request?.input_refs || [];
-          const stillCurrent = current?.installed &&
+          const stillCurrent =
+            current &&
+            !scenarioStatus(current) &&
             current.edition === task.snapshot?.case_profile?.edition &&
-            inputs.length === original.size && inputs.every((id) => original.has(id));
+            inputs.length === original.size &&
+            inputs.every((id) => original.has(id));
           if (!stillCurrent) {
             setChoices(published);
             setSelection("");
@@ -383,38 +408,60 @@ function CopyTaskButton({ task, onCopy, notify }: {
     }
     onCopy({ ...request, name: `${task.name || request.name}（重试）` });
   }
-  const selected = choices?.find((row) => row.id === selection && row.installed);
-  return <>
-    <button disabled={loading} onClick={copy}>{loading ? "正在核对案例版本…" : "复制为新任务"}</button>
-    {choices && (
-      <Modal title="选择新版案例" onClose={() => setChoices(null)}>
-        <div className="modal-body">
-          <p>此历史任务的案例或输入资料已归档。请选择当前项目的案例以载入对应目标和原件。</p>
-          <label>新版案例
-            <select value={selection} onChange={(e) => setSelection(e.target.value)}>
-              <option value="">请选择案例</option>
-              {choices.map((row) => <option key={row.id} value={row.id} disabled={!row.installed}>
-                {row.id} · {row.title}
-              </option>)}
-            </select>
-          </label>
-        </div>
-        <div className="modal-footer">
-          <button onClick={() => setChoices(null)}>取消</button>
-          <button className="primary" disabled={!selected} onClick={() => selected && onCopy(editionDraft(selected))}>
-            使用此案例新建
-          </button>
-        </div>
-      </Modal>
-    )}
-  </>;
+  const selected = choices?.find(
+    (row) => row.id === selection && !scenarioStatus(row),
+  );
+  return (
+    <>
+      <button disabled={loading} onClick={copy}>
+        {loading ? "正在核对案例版本…" : "复制为新任务"}
+      </button>
+      {choices && (
+        <Modal title="选择新版案例" onClose={() => setChoices(null)}>
+          <div className="modal-body">
+            <p>
+              此历史任务的案例或输入资料已归档。请选择系统场景以载入对应目标和原件。
+            </p>
+            <label>
+              新版案例
+              <select
+                value={selection}
+                onChange={(e) => setSelection(e.target.value)}
+              >
+                <option value="">请选择案例</option>
+                {choices.map((row) => (
+                  <option
+                    key={row.id}
+                    value={row.id}
+                    disabled={!!scenarioStatus(row)}
+                  >
+                    {row.id} · {row.title}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <div className="modal-footer">
+            <button onClick={() => setChoices(null)}>取消</button>
+            <button
+              className="primary"
+              disabled={!selected}
+              onClick={() => selected && onCopy(editionDraft(selected))}
+            >
+              使用此案例新建
+            </button>
+          </div>
+        </Modal>
+      )}
+    </>
+  );
 }
 
 function TaskDetail({
   id,
   agents,
   canEdit,
-  mutate,
+  onAction,
   notify,
   onBack,
   onAgent,
@@ -424,7 +471,7 @@ function TaskDetail({
   id: string;
   agents: Item[];
   canEdit: boolean;
-  mutate: Mutation;
+  onAction: (action: TaskAction) => void;
   notify: Notify;
   onBack: () => void;
   onAgent: (id: string) => void;
@@ -437,8 +484,6 @@ function TaskDetail({
     [tab, setTab] = useState("details"),
     [round, setRound] = useState<number | null>(null),
     [callId, setCallId] = useState<string | null>(null),
-    [cancel, setCancel] = useState(false),
-    [deleting, setDeleting] = useState(false),
     [inspect, setInspect] = useState<Item | null>(null),
     [artifact, setArtifact] = useState<Item | null>(null);
   useEffect(() => {
@@ -578,14 +623,21 @@ function TaskDetail({
                 <button
                   className="danger"
                   disabled={task.cancel_requested}
-                  onClick={() => setCancel(true)}
+                  onClick={() =>
+                    onAction({ kind: "cancel", task: runRow(task) })
+                  }
                 >
                   <Square size={16} />
                   {task.cancel_requested ? "取消请求已登记" : "请求取消"}
                 </button>
               )}
               {terminal.has(task.status) && (
-                <button className="danger" onClick={() => setDeleting(true)}>
+                <button
+                  className="danger"
+                  onClick={() =>
+                    onAction({ kind: "delete", task: runRow(task) })
+                  }
+                >
                   <Trash2 size={16} />
                   删除任务
                 </button>
@@ -641,9 +693,7 @@ function TaskDetail({
         </div>
       </div>
       {error && (
-        <ErrorLine>
-          连接异常：{error}。当前显示最后一次同步的持久状态。
-        </ErrorLine>
+        <ErrorLine>连接异常：{error}。当前显示最后一次同步的状态。</ErrorLine>
       )}
       {task.request?.mode === "rehearsal" && (
         <p className="warning">
@@ -656,9 +706,7 @@ function TaskDetail({
         </p>
       )}
       {task.cancel_requested && !terminal.has(task.status) && (
-        <p className="note">
-          取消已请求，等待执行器确认；在途调用尚未被标记为释放。
-        </p>
+        <p className="note">已申请取消，系统正在等待当前步骤结束。</p>
       )}
       <Tabs
         value={tab}
@@ -999,28 +1047,6 @@ function TaskDetail({
           />
         </Panel>
       )}
-      {cancel && (
-        <Confirm
-          title="请求取消任务"
-          description="系统将登记取消请求，执行器在安全边界停止任务。在途模型调用可能产生费用，只有后端确认后才显示取消终态。"
-          onClose={() => setCancel(false)}
-          onConfirm={async () => {
-            await mutate(
-              () => post(idPath("tasks", id) + "/cancel"),
-              "取消请求已登记",
-            );
-            setTask(await api(idPath("tasks", id)));
-          }}
-        />
-      )}
-      {deleting && (
-        <DeleteTaskConfirm
-          task={task}
-          mutate={mutate}
-          onClose={() => setDeleting(false)}
-          onDeleted={onBack}
-        />
-      )}
       {inspect && !task.content_withheld && (
         <Modal
           wide
@@ -1127,31 +1153,6 @@ function TaskDetail({
         />
       )}
     </>
-  );
-}
-function DeleteTaskConfirm({
-  task,
-  mutate,
-  onClose,
-  onDeleted,
-}: {
-  task: Item;
-  mutate: Mutation;
-  onClose: () => void;
-  onDeleted: () => void;
-}) {
-  return (
-    <Confirm
-      title="删除已结束任务"
-      danger
-      confirm="确认删除"
-      description={`将“${task.name || task.request?.name || task.id}”从任务列表移除。历史运行记录、评测引用和累计费用仍保留，删除不会退还或重置预算。`}
-      onClose={onClose}
-      onConfirm={async () => {
-        await mutate(() => remove(idPath("tasks", task.id)), "任务已删除");
-        onDeleted();
-      }}
-    />
   );
 }
 const stageLabels: Record<string, string> = {

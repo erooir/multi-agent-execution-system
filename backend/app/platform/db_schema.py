@@ -18,6 +18,19 @@ from sqlalchemy import (
 from .dameng import DMDocument
 
 SCHEMA_VERSION = 3
+# Reserved namespace stored in the existing definition/version tables, never a workspace.
+LIBRARY_ID = "system"
+HISTORICAL_ID = "system-history"
+LIBRARY_KINDS = frozenset(
+    {
+        "agents",
+        "agent_versions",
+        "workflows",
+        "workflow_versions",
+        "capability_definitions",
+        "capability_versions",
+    }
+)
 CAPABILITY_TABLES = frozenset({"capability_definitions", "capability_versions"})
 AUTONOMY_TABLES = frozenset(
     {

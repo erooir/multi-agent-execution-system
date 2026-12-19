@@ -77,7 +77,7 @@ export function AgentDetails({
       <AgentScope agent={agent} />
       {version?.role_contract && (
         <section className="asset-role">
-          <h3>已发布用例岗位合同 · v{version.version}</h3>
+          <h3>岗位职责与工具 · v{version.version}</h3>
           <RoleFacts
             role={version.role_contract}
             tools={specs}
@@ -86,7 +86,13 @@ export function AgentDetails({
         </section>
       )}
       {version && !version.role_contract && agent.case_role && (
-        <p className="muted">此版本尚未发布新版用例岗位合同。</p>
+        <p className="muted">
+          {agent.edition_case_id
+            ? "负责 " + agent.edition_case_id + " 场景的专题分析。"
+            : agent.case_role === "prepare"
+              ? "所有场景共用，负责读取和核对任务资料。"
+              : "所有场景共用，负责独立核对证据和交付结果。"}
+        </p>
       )}
       {agent.status === "draft" && (
         <p className="draft-boundary">
@@ -101,7 +107,7 @@ export function AgentDetails({
           <span>当前定义的执行方式</span>
           <strong>
             {dualMode
-              ? "本地演练 / 模型调用"
+              ? "本地处理 / 模型调用"
               : agent.execution_strategy === "tool_agent"
                 ? "自主选择授权工具"
                 : "固定流程执行"}
@@ -109,7 +115,7 @@ export function AgentDetails({
           <small>
             {dualMode
               ? offline
-                ? "离线部署仅支持本地演练"
+                ? "离线部署仅支持本地处理"
                 : "按任务所选模式执行，模型请求通过统一网关"
               : agent.model_policy === "local"
                 ? modeName("local")
@@ -185,7 +191,7 @@ export function AgentDetails({
           </div>
           {previews.length > 0 && !canEdit && (
             <p className="note">
-              当前账号可查看授权。执行本地试用需要项目操作权限。
+              当前账号可查看授权。在有操作权限的工作空间中可以试用。
             </p>
           )}
           {previews.length > 0 && canEdit && agent.status !== "published" && (
@@ -268,9 +274,7 @@ export function AgentDetails({
             ))}
           </div>
         ) : (
-          <p className="muted">
-            当前项目暂无流程直接引用此定义。复合成员间接引用仍由后端执行保护。
-          </p>
+          <p className="muted">没有系统流程直接使用这个智能体。</p>
         )}
       </section>
       <JsonView value={agent} label="完整定义与标识" />

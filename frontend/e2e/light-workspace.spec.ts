@@ -72,11 +72,21 @@ test("Light 工作空间：导航、说明展开、表单及移动布局", async
   for (const [index, name] of pages.entries()) {
     await workspacePage(page, name);
     if (name === "智能体") {
-      await expect(page.getByRole("button", { name: "新建智能体", exact: true })).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: "新建智能体", exact: true }),
+      ).toBeVisible();
     } else {
       await expect(
         page.getByRole("heading", {
-          name: ({ "工作流": "流程与改进经验", "我的资料": "上游数据目录", "知识库": "检索与记忆", "扩展接入": "技能与工具扩展" } as Record<string, string>)[name] || name,
+          name:
+            (
+              {
+                工作流: "流程与改进经验",
+                我的资料: "工作空间资料",
+                知识库: "检索与记忆",
+                扩展接入: "技能与工具扩展",
+              } as Record<string, string>
+            )[name] || name,
           exact: true,
         }),
       ).toBeVisible();
@@ -87,14 +97,15 @@ test("Light 工作空间：导航、说明展开、表单及移动布局", async
         "data-project-id",
         project.id,
       );
+      await expect(page.locator(".overview-page .metric strong")).toHaveCount(
+        4,
+      );
       await expect(
-        page.getByRole("region", { name: "项目资源汇总" }),
-      ).toBeVisible();
-      await expect(page.locator(".workspace-summary-stats dd")).toHaveCount(4);
-      await expect(
-        page.locator(".workspace-summary-stats dd").last(),
+        page.locator(".overview-page .metric strong").first(),
       ).toHaveText(/^\d+$/);
-      await expect(page.locator("main button, main a")).toHaveCount(0);
+      await expect(page.locator(".recent-row").first()).toContainText(
+        "季度数据整理（合成）",
+      );
     }
     await page.screenshot({
       path: `${folder}/page-${index}.png`,
@@ -106,19 +117,17 @@ test("Light 工作空间：导航、说明展开、表单及移动布局", async
     .getByRole("main")
     .getByRole("button", { name: "新建任务", exact: true })
     .click();
-  const dialog = page.getByRole("dialog");
-  await expect(dialog.getByLabel("任务名称", { exact: true })).toBeVisible();
+  await expect(page).toHaveURL(new RegExp("/\\?project=" + project.id + "$"));
   await expect(
-    dialog.getByRole("combobox", { name: "执行模式", exact: true }),
-  ).toHaveValue("local");
-  const help = dialog.locator(".help-note").first();
-  await expect(help).not.toHaveAttribute("open", "");
-  await help.locator("summary").click();
-  await expect(help).toHaveAttribute("open", "");
-  await expect(help.locator("div")).toBeVisible();
-  await help.locator("summary").click();
+    page.getByRole("textbox", { name: "任务目标", exact: true }),
+  ).toBeVisible();
+  const budget = page.locator("details").filter({ hasText: /费用上限 ·/ });
+  await expect(budget).not.toHaveAttribute("open", "");
+  await budget.locator("summary").click();
+  await expect(budget.getByRole("spinbutton")).toHaveValue("2");
+  await budget.locator("summary").click();
   await page.screenshot({ path: `${folder}/task-form.png`, fullPage: true });
-  await page.keyboard.press("Escape");
+  await workspacePage(page, "任务中心");
   await page
     .getByRole("main")
     .getByRole("button", { name: "季度数据整理（合成）", exact: true })
@@ -140,12 +149,12 @@ test("Light 工作空间：导航、说明展开、表单及移动布局", async
       () => document.documentElement.scrollWidth <= window.innerWidth,
     ),
   ).toBeTruthy();
-  await expect(page.locator(".workspace-summary-stats dd").last()).toHaveText(
-    /^\d+$/,
-  );
+  await expect(
+    page.locator(".overview-page .metric strong").first(),
+  ).toHaveText(/^\d+$/);
   await page.screenshot({ path: `${folder}/mobile.png`, fullPage: true });
   await page.goto("/");
-  await expect(page.locator(".wb-topbar")).toContainText("任务工作台");
+  await expect(page.locator(".wb-topbar")).toContainText("新建任务");
   await page.getByRole("button", { name: "打开导航", exact: true }).click();
   await expect(page.getByRole("navigation", { name: "主导航" })).toBeVisible();
   await expect(page.locator(".wb-sidebar")).not.toContainText("正在读取任务");

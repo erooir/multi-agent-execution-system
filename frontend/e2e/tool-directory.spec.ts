@@ -25,11 +25,6 @@ test("工具目录检索与技能依赖可追到发布智能体，试用与只�
   });
   expect(projectResponse.ok()).toBeTruthy();
   const p = await projectResponse.json();
-  expect(
-    (
-      await page.request.post("/api/v2/casework/install?project_id=" + p.id)
-    ).ok(),
-  ).toBeTruthy();
   await openTools(page, p.id);
   const details = page.getByRole("region", { name: "所选目录条目" });
   // MCP tools are listed under their registered connector, outside the toolbox.
@@ -62,10 +57,12 @@ test("工具目录检索与技能依赖可追到发布智能体，试用与只�
     "data.list_sources",
   );
   await page.getByLabel("搜索工具或技能（Skill）").fill("extract_quantities");
-  await page.getByLabel("仅看本项目已授权").check();
-  const specialist = details.getByRole("button", {
-    name: "用试验研究证据阅读卡专员试用",
-  });
+  await page.getByLabel("仅看有智能体在用的工具").check();
+  const specialist = details
+    .getByRole("button", {
+      name: /用.*专员试用/,
+    })
+    .first();
   await expect(specialist).toHaveCount(1);
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(details).toBeVisible();
@@ -110,18 +107,16 @@ test("工具目录检索与技能依赖可追到发布智能体，试用与只�
     await openTools(viewerPage, p.id);
     await viewerPage
       .getByLabel("搜索工具或技能（Skill）")
-      .fill("series.baseline_anomaly");
+      .fill("table.describe");
     const holders = viewerPage.getByRole("region", {
-      name: "本项目授权智能体",
+      name: "已授权的智能体",
     });
     await expect(
       holders.getByRole("button", { name: /查看.*海冰.*智能体/ }),
     ).toHaveCount(1);
     await expect(holders.getByRole("button", { name: /试用/ })).toHaveCount(0);
     await holders.getByRole("button", { name: /查看.*海冰.*智能体/ }).click();
-    await expect(viewerPage.getByRole("dialog")).toContainText(
-      "已发布用例岗位合同",
-    );
+    await expect(viewerPage.getByRole("dialog")).toContainText("专题分析");
     await expect(
       viewerPage.getByRole("dialog").getByLabel("试用工具"),
     ).toHaveCount(0);

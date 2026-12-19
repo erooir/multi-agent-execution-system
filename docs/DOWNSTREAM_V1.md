@@ -141,11 +141,11 @@ python smoke_downstream.py --base http://127.0.0.1:8000 --user downstream_test -
 
 ### 流程编排
 
-项目操作员查 `GET /v1/skills`，再用 `POST /v1/workflows/draft` 获取可编辑草稿。省略 `public_egress_authorized` 或传 false 时，按技能名称和关键词在本地生成。传 true 时，将公开的任务描述和可用技能说明交给原任务规划模型，按项目授权绑定智能体和技能版本。只规划一次，可能计费，单次预算上限 1 元。两种方式都不创建任务、不执行、不保存。
+项目操作员查 `GET /v1/skills`。可省略 `project_id`，传入时会检查工作空间权限，返回同一套系统技能。再用 `POST /v1/workflows/draft` 获取可编辑草稿。省略 `public_egress_authorized` 或传 false 时，按技能名称和关键词在本地生成。传 true 时，将公开的任务描述和可用技能说明交给原任务规划模型，按系统已发布的授权关系绑定智能体和技能版本。只规划一次，可能计费，单次预算上限 1 元。两种方式都不创建任务、不执行、不保存。
 
 模型规划失败会返回错误，不自动改用本地规则。422 的 `invalid_draft_plan` 表示模型返回的图不符合要求，`no_skill` 表示没有可用技能，`budget_exhausted` 表示预算不足。503 时检查模型配置、服务或离线策略。重复请求可能重新计费。
 
-核对节点和连线后以 `POST /v1/workflows` 保存并发布首版，拿到 id 和 version。用 `GET /v1/workflows/{workflow_id}?include=skills` 读取，使用 `PUT /v1/workflows/{workflow_id}` 提交包含原 version 的完整编辑图。流程记录保留历史版本。重复提交旧版号应返回 409。平台的“流程与经验”可查看下游技能流程，修改通过 V1 接口完成。
+核对节点和连线后以 `POST /v1/workflows` 保存并发布首版，拿到 id 和 version。用 `GET /v1/workflows/{workflow_id}?include=skills` 读取，使用 `PUT /v1/workflows/{workflow_id}` 提交包含原 version 的完整编辑图。流程发布后在系统内复用。执行时使用业务请求指定的工作空间，重新检查成员与资料授权，不能通过共享流程读取其他空间的数据。流程记录保留历史版本。重复提交旧版号应返回 409。平台的“流程与经验”可查看下游技能流程，修改通过 V1 接口完成。
 
 - `input` 代表本轮冻结资料，节点间传递前驱产物，不能用连线授予新的数据权限。分支条件按冻结资料的文件类型或模态判断。未激活分支会跳过，同一节点有多个上游时保留已激活的前驱。
 - 每个流程须有一个始终执行的最终汇总节点。多分支须汇合，禁止环路、孤立节点和未授权技能。`min_citations` 设置最少不同证据数，`review` 提供附加审核条件。

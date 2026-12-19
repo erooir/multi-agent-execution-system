@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, select
 
+from ..platform import library
 from ..platform.dameng import json_scalar
 from ..platform.db import TERMINAL, tables
 from ..platform.service import project_access, timestamp
@@ -50,6 +51,12 @@ def activity(project_id, user, repository, window_hours=168):
                 )
             ).scalars()
         )
+    # Keep activity for a task-local or archived role without listing it as a reusable asset.
+    visible = {a["id"]: a for a in library.records(repository, "agents", user)}
+    recorded = {row["agent_id"] for row in rows if row["agent_id"]} - visible.keys()
+    for owner in (project_id, library.HISTORICAL_ID):
+        if recorded:
+            visible.update(repository.project_records_by_id("agents", owner, recorded))
     agents = {
         a["id"]: {
             "agent_id": a["id"],
@@ -68,7 +75,7 @@ def activity(project_id, user, repository, window_hours=168):
             "versions": {},
             "review_rejections": 0,
         }
-        for a in repository.list("agents", project_id)
+        for a in visible.values()
     }
     for r in rows:
         a = agents.get(r["agent_id"])

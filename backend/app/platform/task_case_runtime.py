@@ -449,8 +449,7 @@ async def plan_execution(execution, *, revision=0):
             if agent["id"] not in used_ids or agent["candidate_id"] in checked:
                 continue
             cid = agent["candidate_id"]
-            candidate = tx.get("agent_candidates", cid, for_update=True)
-            verified = publication(tx, candidate) if candidate else None
+            verified = publication(tx, cid, lock=True)
             if not verified or (prior_flow and verified["flow"]["id"] != prior_flow["flow"]["id"]):
                 raise TaskFailure("workflow_reuse_stale", "已评测流程或评测资料发生变化，请重新规划")
             checked.add(cid)
@@ -566,7 +565,7 @@ async def plan_execution(execution, *, revision=0):
                     "id": prior_flow["flow"]["definition_id"],
                     "version": prior_flow["flow"]["version"],
                     "checksum": prior_flow["flow"]["checksum"],
-                    "evaluation_id": prior_flow["evaluation"]["id"],
+                    "evaluation_id": prior_flow["flow"]["evaluation_id"],
                 }
                 if prior_flow
                 else None

@@ -26,16 +26,12 @@ export interface Bootstrap {
 }
 export type Page =
   | "intake"
-  | "overview"
   | "hub"
   | "workdesk"
   | "library"
   | "casework"
   | "tools"
-  | "tasks"
   | "capabilities"
-  | "data"
-  | "knowledge"
   | "improvements"
   | "operations";
 export type Notify = (message: string, error?: boolean) => void;

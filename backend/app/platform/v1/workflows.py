@@ -1,4 +1,4 @@
-"""Project-scoped skill templates compiled into the existing autonomous DAG."""
+"""System skill templates compiled into the existing autonomous DAG."""
 
 import os
 import re
@@ -32,7 +32,7 @@ class Skill(Strict):
 class Step(Strict):
     id: str = Field(pattern=r"^[A-Za-z][A-Za-z0-9_-]{0,39}$", description="图内唯一键，input 为保留字")
     label: Key = Field(description="节点名称")
-    agent_id: Key = Field(description="同一项目中已发布的智能体编号")
+    agent_id: Key = Field(description="系统中已发布的智能体编号")
     agent_version: int = Field(ge=1, description="目录中的智能体版本")
     skill_id: Item = Field(description="该智能体已获授权的技能编号")
     skill_version: Key = Field(description="目录中的技能版本")
@@ -53,7 +53,7 @@ class Link(Strict):
 
 
 class Graph(Strict):
-    project_id: Key = Field(description="工作流所属项目")
+    project_id: Key = Field(default="system", description="调用方工作空间。保存后的流程全系统复用")
     name: Key = Field(description="流程名称")
     nodes: list[Step] = Field(min_length=1, max_length=16, description="技能节点")
     links: list[Link] = Field(min_length=1, max_length=128, description="资料与上一步分析结果的连线")
@@ -73,7 +73,7 @@ class Saved(Revision):
 
 
 class Draft(Strict):
-    project_id: Key = Field(description="所属项目")
+    project_id: Key = Field(default="system", description="调用方工作空间，可省略")
     description: str = Field(
         min_length=2, max_length=1200, description="自然语言任务描述，支持技能名、先后和并行提示"
     )
@@ -133,10 +133,16 @@ def _skills(agent):
         )
 
 
+def _access(tx, project_id, user, *, write=False):
+    if project_id != s.library.LIBRARY_ID:
+        s.project_access(project_id, user, write, tx)
+    s.library.access(user, write=write)
+
+
 def catalog(tx, project_id, user, agent_name=None, skill_name=None, agent_id=None):
-    s.project_access(project_id, user, repository=tx)
+    _access(tx, project_id, user)
     result = []
-    for item in tx.list("agents", project_id):
+    for item in s.library.records(tx, "agents", user, status="published"):
         if (
             not _allowed(item)
             or (agent_name and item["name"] != agent_name)
@@ -146,7 +152,7 @@ def catalog(tx, project_id, user, agent_name=None, skill_name=None, agent_id=Non
         agent = tx.get("agent_versions", f"{item['id']}:{item['current_version']}")
         if (
             not agent
-            or agent["project_id"] != project_id
+            or not s.library.shared(agent)
             or agent.get("agent_id") != item["id"]
             or agent.get("version") != item["current_version"]
             or not _allowed(agent)
@@ -161,7 +167,7 @@ def catalog(tx, project_id, user, agent_name=None, skill_name=None, agent_id=Non
 
 
 def _draft_skills(tx, body, user):
-    s.project_access(body.project_id, user, True, tx)
+    _access(tx, body.project_id, user, write=True)
     options = catalog(tx, body.project_id, user, agent_id=body.agent_id)
     if not options:
         s.fail("no_skill", "没有匹配的已发布技能", 422)
@@ -318,19 +324,19 @@ async def draft(body, user):
     except ValidationError:
         s.fail("invalid_draft_plan", "模型返回的节点字段不符合流程要求", 422)
     with s.repo.transaction() as tx:
-        s.project_access(body.project_id, _current_editor(user), True, tx)
+        _access(tx, body.project_id, _current_editor(user), write=True)
         validate(tx, graph)
     return graph
 
 
-def _bind(tx, project_id, node):
+def _bind(tx, node):
     current = tx.get("agents", node.agent_id)
-    if not current or current["project_id"] != project_id or not _allowed(current):
-        s.fail("skill_denied", f"节点 {node.id} 未绑定本项目可用的已发布智能体", 403)
+    if not current or not s.library.shared(current) or not _allowed(current):
+        s.fail("skill_denied", f"节点 {node.id} 未绑定已发布的系统智能体", 403)
     version = tx.get("agent_versions", f"{node.agent_id}:{node.agent_version}")
     if (
         not version
-        or version["project_id"] != project_id
+        or not s.library.shared(version)
         or version.get("agent_id") != node.agent_id
         or version.get("version") != node.agent_version
         or not _allowed(version)
@@ -372,26 +378,25 @@ def validate(tx, graph):
     if errors := review_graph(plan):
         s.fail("invalid_graph", str(errors[0]), 422)
     return [
-        (nodes[item["id"]], incoming[item["id"]], *_bind(tx, graph.project_id, nodes[item["id"]]))
-        for item in plan["steps"]
+        (nodes[item["id"]], incoming[item["id"]], *_bind(tx, nodes[item["id"]])) for item in plan["steps"]
     ]
 
 
 def save(tx, body, user, workflow_id=None):
-    s.project_access(body.project_id, user, True, tx)
+    _access(tx, body.project_id, user, write=True)
     old = {}
     if workflow_id:
         old = s.required("workflows", workflow_id, user, True, tx)
         _version(tx, old, old["current_version"])
-        if old["project_id"] != body.project_id:
-            s.fail("immutable_project", "不能跨项目更改流程", 403)
         if old["current_version"] != body.version:
             s.fail("revision_conflict", "流程已有更新版本，请重新读取", 409)
     items = validate(tx, body)
     spec = body.model_dump(by_alias=True, exclude={"version"})
+    spec["project_id"] = s.library.LIBRARY_ID
     data = {
         "source": "downstream_v1",
-        "project_id": body.project_id,
+        "project_id": s.library.LIBRARY_ID,
+        "created_by": old.get("created_by", user["id"]),
         "name": body.name,
         "description": "按技能编排的下游任务模板",
         "task_type": "autonomous_analysis",
@@ -408,7 +413,7 @@ def save(tx, body, user, workflow_id=None):
             for n, before, _, _ in items
         ],
     }
-    row = s.persist_workflow(tx, {**old, **data}, user, publish=True)
+    row = s.persist_workflow(tx, {**old, **data}, user)
     return Saved(**spec, id=row["id"], version=row["current_version"], saved=True)
 
 
@@ -432,7 +437,13 @@ def fetch(tx, workflow_id, user, version=None, with_skills=False):
     definition = s.required("workflows", workflow_id, user, repository=tx)
     row = _version(tx, definition, version or definition["current_version"])
     skills = sorted({item.name for item in catalog(tx, row["project_id"], user)}) if with_skills else None
-    return Saved(**row["template"], id=workflow_id, version=row["version"], saved=True, skills=skills)
+    return Saved(
+        **{**row["template"], "project_id": s.library.LIBRARY_ID},
+        id=workflow_id,
+        version=row["version"],
+        saved=True,
+        skills=skills,
+    )
 
 
 def freeze_step(version, step):
@@ -452,8 +463,8 @@ def freeze_step(version, step):
 
 def prepare_template(tx, project_id, user, config, assets):
     graph = fetch(tx, config["workflow_id"], user, config["workflow_version"])
-    if graph.project_id != project_id:
-        s.fail("invalid_workflow", "流程与任务不属于同一项目", 403)
+    s.project_access(project_id, user, repository=tx)
+    graph = graph.model_copy(update={"project_id": project_id})
     versions = {}
     plan = compile_plan(tx, graph, assets, versions=versions)
     return graph, plan, versions

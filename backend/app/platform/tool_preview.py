@@ -8,7 +8,7 @@ from .tool_registry import digest
 
 def preview(repository, user, agent_id, tool_id, body):
     op = operation_catalog().get(tool_id)
-    agent = s.required("agents", agent_id, user, True, repository)
+    agent = s.required("agents", agent_id, user, repository=repository)
     if op is None:
         s.fail("unsupported_tool_preview", "此工具未登记本地试用入口", 422)
     spec = op.spec()
@@ -17,11 +17,15 @@ def preview(repository, user, agent_id, tool_id, body):
         s.fail("duplicate_inputs", "试用来源不能重复", 422)
 
     def check(tx):
-        current = s.required("agents", agent_id, user, True, tx)
+        current = s.required("agents", agent_id, user, repository=tx)
+        if project_id == s.library.LIBRARY_ID:
+            s.library.access(user, write=True)
+        else:
+            s.project_access(project_id, user, True, tx)
         if current["status"] != "published" or current["current_version"] != body.version:
             s.fail("unavailable_agent_version", "试用需要启用的当前发布版本", 409)
         version = tx.get("agent_versions", f"{agent_id}:{body.version}")
-        if not version or version["project_id"] != project_id:
+        if not version or not s.library.available(version, project_id):
             s.fail("unavailable_agent_version", "找不到该智能体的冻结版本", 409)
         grants = (version.get("runtime_bindings") or {}).get("tools", [])
         ref = {"tool_id": tool_id, "version": spec["version"]}
@@ -41,8 +45,10 @@ def preview(repository, user, agent_id, tool_id, body):
     with repository.transaction() as tx:
         for key in body.input_refs:
             asset = s.required("data_assets", key, user, repository=tx)
-            if asset["project_id"] != project_id:
-                s.fail("permission_denied", "试用资料须属于智能体项目", 403)
+            if not inputs and s.library.shared(agent):
+                project_id = asset["project_id"]
+            if asset["project_id"] != project_id or asset.get("task_case_id"):
+                s.fail("permission_denied", "一次试用只能选择同一工作空间内可访问的资料", 403)
             s.usable_task_input(asset)
             inputs.append(asset)
         check(tx)

@@ -1,12 +1,23 @@
 # 航智智能体管理平台架构 v2
-## 2026-11-18 管理平台与上游应用
 
-本次从 WorkBuddy UI 提交 `816f3a4` 建立独立分支。上游应用持项目身份提交目标和交付要求，按需附来源标识。后台从项目已授权数据目录和显式启用的连接器检索，或接收任务专用凭据提交的数据。无资料任务可直接进入规划，有缺口时记录原因并等待上游。管理员从 `/manage` 管理资产与执行，联调控制台保留任务记录。下面带日期的早期章节用于说明历史版本；新建任务按本节运行。
+## 系统资产与工作空间
+
+智能体、工具、文档技能、可复用流程和场景定义使用同一个系统目录。业务库的定义和版本记录共用保留归属值 `system`，不需要空间、成员或按空间安装的关联记录。API 和 Worker 并发启动时由数据库锁保护一次性升级。系统资产的访问按账号角色、创建人和发布状态判断。工作空间成员关系只控制该空间内的任务、对话、资料、执行与评测。
+
+- 内置目录随产品发布。30 个场景共用资料核对和审核岗位，另有 30 个专员。加上通用能力，新库共 39 个智能体、37 个流程。管理员可以一次性登记获准共享的配套公开原件。
+- 自定义资产在发布前仅创建人和管理员能编辑。已发布资产支持保存待发布修改。系统提交任务时冻结具体版本，旧任务保留原来的输入与权限。旧目录重复的预置副本归档到 `system-history`，供历史版本追溯。
+- 运行时临时岗位和候选保留任务归属。只有通过独立评测并发布的通用配置可以复用。空间删除时不移动其私有资料。外部连接的凭据由服务端持有。
+- 新建任务统一使用 `/?project=空间编号`。旧的 `/manage` 和 `/questions` 链接由同一前端处理。侧栏和工作台共用任务及空间操作。
+- 补充说明见[逐项变更和验证](PRODUCT_CHANGES.md)。下文带日期的扩展记录用于解释旧版任务与接口。
+
+## 管理平台与上游应用
+
+上游应用持项目身份提交目标和交付要求，按需附来源标识。后台从项目已授权数据目录和显式启用的连接器检索，或接收任务专用凭据提交的数据。无资料任务可直接进入规划，有缺口时记录原因并等待上游。管理员从 `/manage` 管理资产与执行，联调控制台保留任务记录。下面带日期的早期章节用于说明历史版本；新建任务按本节运行。
 
 | 身份 | 工作内容 |
 | --- | --- |
 | 上游应用 / requester | 使用项目内受限账号提交目标、获取自己任务的状态和交付。集成系统按任务凭据推送资料或提供检索接口。 |
-| 项目操作员 / operator | 在授权项目内管理智能体草稿、流程、数据目录、任务与评测。 |
+| 项目操作员 / operator | 维护本人创建的系统资产，在获准的工作空间内管理数据、任务和评测。 |
 | 观察员 / reviewer | 只读查看分配项目的运行、审核证据和资源情况。 |
 | 平台管理员 / admin | 配置访问边界、项目、连接器与外部能力，管理资产发布和评测。人员确认发生在资产创建或治理环节，运行任务由系统自动审核。 |
 
@@ -60,7 +71,7 @@ flowchart TD
 
 ## 历史问答入口与管理入口
 
-历史问答工作台保留在 `/questions`，根路径已由本轮 TaskCase 任务入口接替。历史问答使用项目内预先登记的资料；新任务允许在创建后按资料需求上传。用户读取本人任务或问题的进度、答案、可溯源的引用与缺口。管理视图位于 `/manage`，沿用同一项目、任务执行器和版本记录。
+旧版问答接口保留对原问题的读取和提交能力。新建任务使用统一的 TaskCase 页面，允许创建后补充资料。用户只可读取本人获授权任务的进度、交付和引用。管理人员可以从工作台查看授权范围内的运行情况。
 
 身份分为提问用户、项目操作员、只读观察员和管理员。自行注册的账户默认为提问用户，由管理员分配项目。提问用户只能访问授权项目和本人问答/TaskCase 接口，包括本人任务允许的资料、结果及执行记录；不能借管理 API 获取其他用户资料、任务或全局预算。既有角色及不可变版本保留。
 
@@ -90,17 +101,21 @@ flowchart TD
 智能体定义、不可变版本、运行实例分离。任务自动规划、执行、确定性校验、评审与有界修订，没有人工审核等待状态。通用任务支持结构化数据、来源文本、图片检查、本地 RapidOCR 和云视觉理解；用例任务还支持本地 OCR、带时间码的 ASR、辅助翻译、受限视觉匹配与空间计算。具体输入与覆盖边界见[用例手册](CASEWORK.md)。local 使用本机工具或已配置的本地模型，cloud 通过统一网关调用授权模型，rehearsal 显式标记为演练。外部能力优先由 Agno 原生 Toolkit、MCPTools、LocalSkills/Skills 和 Function 执行，平台补充项目权限、不可变版本、预算、审计与撤销。
 
 ## 部署与数据
-Python/FastAPI + Agno 3.0.10 私有运行时，React/TypeScript 管理台。API 和独立 Worker 共享 SQLAlchemy 数据库；正式启动必须设置达梦连接和 HANGZHI_REQUIRE_DM=true。SQLite 仅用于隔离单元测试或显式历史维护，不替代达梦验收。schema_version 显式管理，迁移工具从已停服、通过校验的旧库导入原有任务、版本和有序事件。
+Python/FastAPI + Agno 3.0.10 私有运行时，React/TypeScript 管理台。API 和独立 Worker 共享 SQLAlchemy 数据库；正式启动必须设置达梦连接和 HANGZHI_REQUIRE_DM=true。新电脑未指定数据库时使用本地 SQLite。正式部署和验收使用达梦。schema_version 显式管理，迁移工具从已停服、通过校验的旧库导入原有任务、版本和有序事件。
 实体表：projects, agents, agent_versions, workflows, workflow_versions, data_assets, tasks, questions, nodes, instances, artifacts, events, schedules, evaluations, improvements, memories, connectors, workers, audits, capability_definitions, capability_versions。每表独立主键、项目、状态、时间与配置；任务有幂等键、租约持有者、递增 token、过期时间、取消标记。能力版本保存不可变 Skill 文档、Toolkit/HTTP 定义或原生 MCP 发现快照及校验和。状态与事件事务提交，事件表作为可重放通知源。冷启动建表和schema标记串行化；schema v1→v2 仅做显式加表迁移，不重置业务或预算数据；业务更新使用行锁及updated_at冲突检查。
-身份密码/会话复用已验证组件，正式身份、权限与设置由达梦保存，既有密码散列随停服迁移保留。历史 SQLite 身份源库只用于维护。新部署不生成固定默认密码。admin 全局管理；operator 操作所属项目；reviewer 只读；requester 使用本人项目问答。所有实体读取和写入均验证项目成员。
-预算固定历史 .local/budget.sqlite3，不随新库目录迁移。所有模型调用只经过 backend/app/model_gateway.py，保留最坏预留、不确定费用、8000输出上限与300元历史累计上限。AgentOS原生执行API不公开。禁遥测、CDN、自动下载。
+身份密码/会话复用已验证组件，正式身份、权限与设置由达梦保存，既有密码散列随停服迁移保留。历史 SQLite 身份源库只用于维护。新部署不生成固定默认密码。admin 全局管理；operator 操作所属项目；reviewer 只读；requester 使用本人项目问答。系统定义按发布与管理权限鉴权，任务和资料另行核验空间成员与任务归属。
+模型网关按统一配置选择费用账本。默认在 `.local/budget.sqlite3`，已有环境沿用历史记录，首次自动创建。所有模型调用只经过 backend/app/model_gateway.py，保留最坏预留、不确定费用、8000输出上限与300元历史累计上限。AgentOS原生执行API不公开。禁遥测、CDN、自动下载。
 
 ## API
 
 `DELETE /api/v2/tasks/{id}` 仅允许有项目写权限的管理员/操作员删除终态且已释放执行器的任务。事务内锁定任务并写入 `deleted_at/deleted_by`，保留状态、幂等键、冻结快照、子记录、问答/评测引用和独立预算账本，追加删除事件与审计。重复删除返回 204。管理任务集合及 bootstrap 排除已删除任务，任务详情/结果/事件/调用接口返回 404；历史统计和既有引用保留。原幂等键不能重新创建或复活已删除任务，复制需使用新键。不新增数据库表或列。
 业务前缀 /api/v2；身份 /api/auth/login|register|me|logout，账号管理 /api/users。集合为数组。领域错误 {detail:{code,message}}；身份保留detail字符串，Pydantic校验错误使用FastAPI标准detail数组。写入校验同源和后端角色。领域输入拒绝未知字段；内联资料限2MB，普通文件限10MB，音频与视频上传限128MB，请求体在解析前按路由限制。并发陈旧写入返回409。
 - GET /health；GET /bootstrap 返回 {user,projects,agents,workflows,tasks,data_assets,schedules,improvements,connectors,memories,evaluations,capabilities,workers,budget,stats,system}，管理员另有users。
-- GET/POST /projects；PUT /projects/{id}/members（admin）。
+- `GET /bootstrap?scope=current&project_id=...` 只返回当前空间的任务和资料摘要。传 `include_library=false` 可省略系统目录。执行结果和完整快照按任务编号另取。
+- `GET /system-assets/export` 及 `POST /system-assets/import` 供管理员迁移可移植的已发布自定义资产。
+- `GET /casework/catalog` 返回统一场景。可传 `project_id` 检查该空间原来获准使用的原件。
+- `GET/POST /projects`，`PUT /projects/{id}/name`，管理员可以 `PUT /projects/{id}/members` 或 `DELETE /projects/{id}`。
+- `POST /task-cases/{id}/materials` 接受已登录用户选择的文件或获准使用的资料。上游凭据提交接口继续保留。
 - GET/POST /agents；GET/PUT /agents/{id}；POST /agents/{id}/publish|disable|enable|retire；DELETE /agents/{id}；GET /agents/{id}/versions|instances。
 - GET/POST /workflows；GET/PUT /workflows/{id}；POST /workflows/{id}/publish；GET /workflows/{id}/versions。
 - GET/POST /data-assets；POST /data-assets/upload（multipart）；POST /data-assets/{id}/revoke；GET /data-assets/{id}/content。

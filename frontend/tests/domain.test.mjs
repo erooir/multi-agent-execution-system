@@ -63,7 +63,7 @@ test("graph layout follows dependencies, never fabricates sequential edges", () 
     { id: "a", depends_on: [] },
     { id: "b", depends_on: [] },
   ]);
-  assert.equal(nodes.find((n) => n.id === "c").position.x, 368);
+  assert.equal(nodes.find((n) => n.id === "c").position.x, 330);
   assert.equal(nodes.find((n) => n.id === "a").position.x, 0);
   assert.equal(nodes.find((n) => n.id === "b").position.x, 0);
   assert.notEqual(
@@ -71,12 +71,26 @@ test("graph layout follows dependencies, never fabricates sequential edges", () 
     nodes.find((n) => n.id === "b").position.y,
   );
 });
+test("sibling groups are centred, vertical layouts keep dependency direction", () => {
+  const input = [
+    { id: "s" },
+    { id: "a", depends_on: ["s"] },
+    { id: "b", depends_on: ["s"] },
+  ];
+  for (const vertical of [true, false]) {
+    const [s, a, b] = graphLayout(input, vertical).map((n) => n.position);
+    const axis = vertical ? "x" : "y",
+      forward = vertical ? "y" : "x";
+    assert.equal(s[axis], (a[axis] + b[axis]) / 2);
+    assert.ok(a[forward] > s[forward] && b[forward] === a[forward]);
+  }
+});
 test("runtime node ids are used instead of database record ids", () => {
   const nodes = graphLayout([
     { id: "record1", node_id: "parse" },
     { id: "record2", node_id: "review", depends_on: ["parse"] },
   ]);
-  assert.equal(nodes[1].position.x, 368);
+  assert.equal(nodes[1].position.x, 330);
   assert.equal(nodes[1].graphId, "review");
 });
 test("malformed dependency cycles cannot hang the rendering process", () => {
@@ -124,4 +138,16 @@ test("randomId produces RFC 4122 v4 UUIDs with and without crypto.randomUUID", (
       value: original,
     });
   }
+});
+
+test("上传前统一检查数量、重名和大小，音视频按合计 128 MB 计算", async () => {
+  const { uploadIssue } = await import("../src/domain.ts");
+  const audio = { name: "audio.M4A", size: 118_000_000 };
+  const text = { name: "data.csv", size: 10_000_000 };
+  assert.equal(uploadIssue([audio, text], 48), "");
+  assert.match(uploadIssue([audio, text], 49), /50 份/);
+  assert.match(uploadIssue([audio, text, { name: "1.md", size: 1 }]), /合计/);
+  assert.match(uploadIssue([{ ...text, size: text.size + 1 }]), /10 MB/);
+  assert.match(uploadIssue([text, { ...text, name: "DATA.CSV" }]), /同名/);
+  assert.match(uploadIssue([{ ...text, size: 0 }]), /空文件/);
 });

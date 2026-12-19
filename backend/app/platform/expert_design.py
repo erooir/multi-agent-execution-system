@@ -20,7 +20,7 @@ OUTPUT_METHODS = {
 
 
 class ExpertInterview(Contract):
-    project_id: str
+    project_id: str = service.library.LIBRARY_ID
     business: Literal["science", "historical", "public_sources", "general"]
     reason: str = Field(min_length=2, max_length=500)
     deliverable: Literal["records", "excerpts", "transcription", "image_properties"]
@@ -31,7 +31,7 @@ def draft(interview: ExpertInterview) -> AgentInput:
     method = OUTPUT_METHODS[interview.deliverable]
     capability = next(item for item in CAPABILITIES if item["id"] == method)
     return AgentInput(
-        project_id=interview.project_id,
+        project_id=service.library.LIBRARY_ID,
         name=interview.name or capability["name"] + "专家",
         description=interview.reason,
         capabilities=[method],
@@ -48,7 +48,7 @@ class ConfirmInterview(ExpertInterview):
 
 
 class TextAgentRequest(Contract):
-    project_id: str
+    project_id: str = service.library.LIBRARY_ID
     prompt: str = Field(min_length=5, max_length=5000)
     idempotency_key: str = Field(min_length=16, max_length=80, pattern=r"^[a-zA-Z0-9-]+$")
 
@@ -71,8 +71,8 @@ class TextAgentDesign(Contract):
 
 
 async def create_from_text(request, user, repository):
-    service.project_access(request.project_id, user, True, repository)
-    run_id = "design-" + service.digest([user["id"], request.project_id, request.idempotency_key])
+    service.library.access(user, write=True)
+    run_id = "design-" + service.digest([user["id"], service.library.LIBRARY_ID, request.idempotency_key])
     signature = service.digest(request.prompt)
 
     def saved_agent(tx):
@@ -124,7 +124,7 @@ async def create_from_text(request, user, repository):
             if mode not in modes:
                 raise ValueError("能力与执行模式不匹配")
             design = AgentInput(
-                project_id=request.project_id,
+                project_id=service.library.LIBRARY_ID,
                 name=proposed.name,
                 description=proposed.description,
                 instructions=proposed.instructions,
@@ -135,7 +135,7 @@ async def create_from_text(request, user, repository):
                 management_profile=ManagementProfile(business=proposed.business, reason=proposed.reason),
             ).model_dump()
             with repository.transaction() as tx:
-                service.project_access(request.project_id, user, True, tx)
+                service.library.access(user, write=True)
                 if saved := saved_agent(tx):
                     return saved
                 agent = service.save_agent(design, user, repository=tx, interview=True)
@@ -143,7 +143,7 @@ async def create_from_text(request, user, repository):
                     "audits",
                     {
                         "id": run_id,
-                        "project_id": request.project_id,
+                        "project_id": service.library.LIBRARY_ID,
                         "entity_id": agent["id"],
                         "action": "agent.created_from_text",
                         "actor": user["id"],
@@ -173,10 +173,10 @@ async def create_from_text(request, user, repository):
 
 def confirm(interview, user, repository):
     design = draft(interview).model_dump()
-    key = service.digest([user["id"], interview.project_id, interview.confirmation_id])
+    key = service.digest([user["id"], service.library.LIBRARY_ID, interview.confirmation_id])
     signature = service.digest(design)
     with repository.transaction() as tx:
-        service.project_access(interview.project_id, user, True, tx)
+        service.library.access(user, write=True)
         saved = tx.get("audits", "expert-" + key)
         if saved:
             if saved["detail"]["design_hash"] != signature:
@@ -187,7 +187,7 @@ def confirm(interview, user, repository):
             "audits",
             {
                 "id": "expert-" + key,
-                "project_id": interview.project_id,
+                "project_id": service.library.LIBRARY_ID,
                 "action": "expert.confirmed",
                 "actor": user["id"],
                 "entity_id": agent["id"],

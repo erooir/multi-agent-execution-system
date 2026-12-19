@@ -57,47 +57,24 @@ test("资源计量、流程弹窗、连接器和侧栏都使用当前工作台",
   await page.goto("/manage");
   await group(page, project.id).click();
   await workspacePage(page, "智能体");
-  for (const title of ["已发布智能体", "内置智能体"]) {
-    const entry = page
-      .locator(".hub-hero")
-      .filter({ hasText: title })
-      .getByRole("button")
+  const search = page.getByRole("searchbox", { name: "搜索", exact: true });
+  for (const name of ["结构化数据整理", "文本分析"]) {
+    await search.fill(name);
+    const agentCard = page
+      .locator(".hub-card")
+      .filter({ hasText: name })
       .first();
-    const name = (await entry.innerText()).trim();
-    await entry.click();
-    const agent = page.getByRole("dialog", { name, exact: true });
+    await expect(agentCard).toBeVisible();
+    await agentCard.click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toContainText(name);
     await expect(
-      agent.getByRole("button", { name: "定义与生命周期" }),
+      dialog.getByRole("button", { name: "定义与生命周期" }),
     ).toBeVisible();
-    await agent.getByRole("button", { name: "关闭对话框" }).click();
+    await dialog.getByRole("button", { name: "关闭对话框" }).click();
+    await expect(agentCard).toBeFocused();
   }
-  const coverage = page.locator(".hub-hero").filter({ hasText: "能力覆盖" });
-  await expect(coverage).toContainText("类平台能力");
-  for (const name of ["自主任务分析", "结构化数据整理", "来源文本整理"]) {
-    await coverage.getByRole("button", { name, exact: true }).click();
-    const detail = page.getByRole("dialog", {
-      name: `能力详情 · ${name}`,
-      exact: true,
-    });
-    await expect(
-      detail.getByRole("heading", { name: /^声明此能力的智能体/ }),
-    ).toBeVisible();
-    if (name === "结构化数据整理") {
-      await detail
-        .locator(".record")
-        .filter({ hasText: name })
-        .getByRole("button", { name: "查看智能体", exact: true })
-        .click();
-      const agent = page.getByRole("dialog", { name, exact: true });
-      await expect(
-        agent.getByRole("button", { name: "定义与生命周期" }),
-      ).toBeVisible();
-      await agent.getByRole("button", { name: "关闭对话框" }).click();
-      await expect(detail).toBeVisible();
-    }
-    await detail.getByRole("button", { name: "关闭对话框" }).click();
-  }
-
+  await search.fill("");
   await workspacePage(page, "工作流");
   const library = page.locator(".table-scroll").filter({ hasText: "工作流" });
   const flow = library.getByRole("row").nth(1);
@@ -133,7 +110,7 @@ test("资源计量、流程弹窗、连接器和侧栏都使用当前工作台",
     exact: true,
   });
   await expect(tool.getByText(/近7天该版本调用/)).toBeVisible();
-  await expect(tool.getByText("查看输入与输出契约")).toBeVisible();
+  await expect(tool.getByText("查看输入和输出格式")).toBeVisible();
   await tool.getByRole("button", { name: "返回连接器详情" }).click();
   await expect(builtin.getByRole("button", { name: "管理连接器" })).toHaveCount(
     0,
@@ -168,9 +145,8 @@ test("资源计量、流程弹窗、连接器和侧栏都使用当前工作台",
   const menu = page.getByRole("menu");
   await expect(menu.getByText("历史问答")).toHaveCount(0);
   await expect(menu.getByText("智能体资产")).toHaveCount(0);
-  await page
-    .locator(".wb-popover-backdrop")
-    .click({ position: { x: 500, y: 20 } });
+  await page.keyboard.press("Escape");
+  await expect(menu).not.toBeVisible();
 
   const recent = page.getByRole("button", { name: "最近任务" });
   await expect(recent).toHaveAttribute("aria-expanded", "true");

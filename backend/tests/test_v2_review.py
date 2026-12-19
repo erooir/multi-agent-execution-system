@@ -21,6 +21,8 @@ ADMIN = {"id": "review-admin", "role": "admin"}
 @pytest.fixture
 def db(tmp_path, monkeypatch):
     result = Repository(f"sqlite:///{(tmp_path / 'review.sqlite3').as_posix()}")
+    with result.transaction() as tx:
+        service.library._seed(tx)
     for module in (service, improvement, knowledge):
         monkeypatch.setattr(module, "repo", result)
     # Intake imports the module gateway independently from runtime. Both must use
@@ -81,7 +83,7 @@ async def sample(db, project, asset, key="one", **changes):
 async def candidate(db):
     project, asset = fixtures(db)
     samples = [await sample(db, project, asset, key=str(index)) for index in range(2)]
-    agent = next(a for a in db.list("agents", project["id"]) if "source_summary" in a["capabilities"])
+    agent = next(a for a in db.list("agents", "system") if "source_summary" in a["capabilities"])
     body = {
         "project_id": project["id"],
         "name": "Coverage",
@@ -127,7 +129,7 @@ def test_lost_update_is_rejected_and_parallel_publishes_use_unique_versions(db):
     with pytest.raises(ConcurrentWrite):
         db.put("projects", {**two, "description": "stale second writer"})
     assert db.get("projects", project["id"])["description"] == "first writer"
-    agent = db.list("agents", project["id"])[0]
+    agent = db.list("agents", "system")[0]
     with ThreadPoolExecutor(max_workers=4) as pool:
         versions = list(
             pool.map(

@@ -4,8 +4,9 @@ import sqlite3
 import time
 from contextlib import closing
 
+from .. import model_routing
 from .. import resource_limits as limits
-from ..config import MAX_OUTPUT_TOKENS, MODEL_ID, intranet_provider
+from ..config import MAX_OUTPUT_TOKENS, MODEL_ID
 from ..model_gateway import model_gateway
 from . import service
 from .db import TERMINAL
@@ -28,14 +29,14 @@ def project_resource_usage(project_id, user, repository):
                 continue  # Legacy rows may have missing or invalid timing evidence.
             if elapsed.total_seconds() >= 0:
                 local_ms.append(elapsed.total_seconds() * 1000)
-    upstream = intranet_provider()
+    upstream = model_routing.select().upstream
     result = {
         "project_id": project_id,
         "policy": {
             "task_slots": limits.task_slots(),
             "model_slots": limits.model_slots(),
             "context_tokens": limits.context_window(),
-            "output_tokens": MAX_OUTPUT_TOKENS,
+            "output_tokens": upstream.max_output_tokens if upstream else MAX_OUTPUT_TOKENS,
             "model": upstream.model if upstream else MODEL_ID,
             "provider": "intranet" if upstream else "deepseek",
         },

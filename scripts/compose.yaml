@@ -11,6 +11,12 @@ x-runtime: &runtime
     HANGZHI_OFFLINE: ${HANGZHI_OFFLINE:-false}
     HANGZHI_ALLOWED_ORIGINS: ${HANGZHI_ALLOWED_ORIGINS:-}
     HANGZHI_MODEL_ID: ${HANGZHI_MODEL_ID:-deepseek-flash}
+    HANGZHI_MODEL_ROUTE: ${HANGZHI_MODEL_ROUTE:-auto}
+    HANGZHI_UPSTREAM_MODEL_URL: ${HANGZHI_UPSTREAM_MODEL_URL:-}
+    HANGZHI_UPSTREAM_MODEL_ID: ${HANGZHI_UPSTREAM_MODEL_ID:-}
+    HANGZHI_UPSTREAM_API_KEY: ${HANGZHI_UPSTREAM_API_KEY:-}
+    HANGZHI_UPSTREAM_BILLING: ${HANGZHI_UPSTREAM_BILLING:-}
+    HANGZHI_UPSTREAM_HTTP_URL_PIN: ${HANGZHI_UPSTREAM_HTTP_URL_PIN:-}
     DEEPSEEK_API_KEY_ZX: ${DEEPSEEK_API_KEY_ZX:-}
     HANGZHI_MODEL_PROXY: ${HANGZHI_MODEL_PROXY:-}
     HANGZHI_AUTO_IMPROVE: ${HANGZHI_AUTO_IMPROVE:-false}
@@ -28,7 +34,7 @@ x-runtime: &runtime
     HANGZHI_FFPROBE_PATH: ${HANGZHI_CONTAINER_FFPROBE_PATH:-/usr/bin/ffprobe}
   volumes:
     - type: bind
-      source: ${HANGZHI_LOCAL_DIR:?Set a dedicated private runtime directory with the original ledger}
+      source: ${HANGZHI_LOCAL_DIR:?Set a dedicated private runtime directory}
       target: /app/.local
       bind: {create_host_path: false}
     - type: bind

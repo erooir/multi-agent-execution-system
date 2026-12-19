@@ -32,6 +32,7 @@ def seed(
     repository,
     *,
     task_id="task-1",
+    input_id="input-1",
     task_type="structured_transform",
     mode="local",
     content=None,
@@ -43,7 +44,7 @@ def seed(
     asset = repository.put(
         "data_assets",
         {
-            "id": "input-1",
+            "id": input_id,
             "project_id": "p",
             "status": "active",
             "name": "Synthetic fixture",
@@ -149,12 +150,14 @@ def test_real_json_csv_and_exact_excerpts():
 
 
 def test_image_inspection_decodes_real_file(tmp_path, monkeypatch):
-    monkeypatch.setattr(runtime, "ASSET_ROOT", tmp_path)
-    path = tmp_path / "sample.png"
-    Image.new("RGB", (13, 7), color="purple").save(path)
+    from backend.app.platform import service
+
+    monkeypatch.setattr(service, "ASSET_DIR", tmp_path)
+    path = tmp_path / ("a" * 32)
+    Image.new("RGB", (13, 7), color="purple").save(path, format="PNG")
     data = path.read_bytes()
     asset = {
-        "id": "image",
+        "id": path.name,
         "modality": "image",
         "content_ref": str(path),
         "checksum": hashlib.sha256(data).hexdigest(),
@@ -454,6 +457,8 @@ async def test_context_isolates_tasks_and_unrelated_branches(repository):
 async def test_schedule_duplicate_workers_coalesce_and_recheck_principal(repository, monkeypatch):
     from backend.app.platform import service, worker
 
+    with repository.transaction() as tx:
+        service.library._seed(tx)
     actor = {"id": "operator", "role": "operator", "enabled": True}
     monkeypatch.setattr(worker, "store", SimpleNamespace(get=lambda kind, record_id: actor))
     project = service.create_project(
@@ -496,12 +501,18 @@ async def test_schedule_duplicate_workers_coalesce_and_recheck_principal(reposit
             },
         },
     )
+    for bad in ({"id": "no-interval", "interval_seconds": 0}, {"id": "bad-time", "next_run_at": "invalid"}):
+        repository.put("schedules", {**schedule, **bad})
     counts = await asyncio.gather(
         *[asyncio.to_thread(worker.schedule_due, repository, current_time=due + 181) for _ in range(2)]
     )
     assert sum(counts) == 1
     assert len(repository.list("tasks")) == 1
     stored = repository.get("schedules", schedule["id"])
+    assert all(
+        repository.get("schedules", key)["last_error"] == "invalid_schedule"
+        for key in ("no-interval", "bad-time")
+    )
     assert stored["missed_intervals"] == 3
     assert runtime.timestamp(stored["next_run_at"]) == due + 240
     assert (await execute(repository))["status"] == "succeeded"

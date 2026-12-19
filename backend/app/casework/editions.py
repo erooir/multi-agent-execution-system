@@ -1,5 +1,6 @@
-"""Project-published case editions. Old task snapshots continue to use their original contracts."""
+"""Published system scenarios and authorized source references. Old task snapshots continue to use their original contracts."""
 
+import json
 from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
@@ -36,21 +37,57 @@ def implementation(code, audit_policy=None):
     return h.hexdigest()
 
 
-def entry(project, code):
-    edition = (project or {}).get("scenario_edition")
-    if not edition:
-        return None
-    if code not in edition["cases"]:
-        s.fail("case_archived", "该用例已从当前项目目录移出，请选择新版用例。", 422)
-    return edition["cases"][code]
+@lru_cache(maxsize=1)
+def catalog():
+    """The shipped thirty case briefs. No customer documents, extracts or answers."""
+    return json.loads(Path(__file__).with_name("scenarios.json").read_text(encoding="utf-8"))
 
 
-def workflow_id(project_id, code):
-    return f"{project_id}-edition-{code}"
+def template(case):
+    return {
+        key: case[key]
+        for key in ("id", "title", "goal", "scope", "files", "deliverables", "completion")
+        if key in case
+    }
 
 
-def role_id(project_id, code, stage):
-    return f"{project_id}-edition-{code if stage == 'analyze' else 'shared'}-{stage}"
+def sources(case):
+    return {
+        "digest": digest(template(case)),
+        "input_refs": case.get("input_refs", []),
+        "checksums": case.get("checksums", {}),
+    }
+
+
+def profiles(repository):
+    return {
+        row["scenario_template"]["id"]: row["scenario_template"]
+        for row in s.library.records(repository, "workflows", edition_executor=EDITION, status="published")
+        if row.get("scenario_template")
+    }
+
+
+def with_sources(case, project):
+    # Only migrated deployments can have legacy authorizations for workspace originals.
+    binding = (project.get("case_sources") or {}).get(case["id"], {})
+    if binding.get("digest") == digest(template(case)):
+        return {**case, "input_refs": binding["input_refs"], "checksums": binding["checksums"]}
+    return {**case, "input_refs": case.get("input_refs", []), "checksums": case.get("checksums", {})}
+
+
+def entry(repository, project, code):
+    flow = repository.get("workflows", workflow_id(code))
+    if flow and flow.get("status") == "published" and "scenario_template" in flow:
+        return with_sources(flow["scenario_template"], project)
+    return None
+
+
+def workflow_id(code):
+    return f"{s.library.LIBRARY_ID}-edition-{code}"
+
+
+def role_id(code, stage):
+    return f"{s.library.LIBRARY_ID}-edition-{code if stage == 'analyze' else 'shared'}-{stage}"
 
 
 def _check_published(tx, table, record):
@@ -63,19 +100,20 @@ def _check_published(tx, table, record):
         s.fail("asset_conflict", "已有项目定义和已发布版本不一致，请先核对修改", 409)
 
 
-def provision(tx, project_id, case, *, catalogue=None):
+def provision(tx, case, *, catalogue=None):
     from ..platform.contracts import AgentInput
     from ..platform.tool_registry import catalog
     from .edition_guidance import role_bindings
     from .edition_method import guidance_signature
 
+    project_id = s.library.LIBRARY_ID
     if catalogue is None:
         catalogue = catalog(include_readiness=False)
     changed = {"created": [], "updated": []}
     nodes = []
     code = case["id"]
     for stage in STAGES:
-        aid = role_id(project_id, code, stage)
+        aid = role_id(code, stage)
         old = tx.get("agents", aid)
         label = case["title"] + "专员" if stage == "analyze" else NAMES[stage]
         agent = AgentInput(
@@ -137,7 +175,7 @@ def provision(tx, project_id, case, *, catalogue=None):
                 "config": {},
             }
         )
-    wid = workflow_id(project_id, code)
+    wid = workflow_id(code)
     flow = {
         "id": wid,
         "name": case["title"],
@@ -146,6 +184,10 @@ def provision(tx, project_id, case, *, catalogue=None):
         "task_type": "case_analysis",
         "description": "核对公开原件、专题分析和独立审核",
         "edition_executor": EDITION,
+        "scenario_template": {
+            **template(case),
+            **{k: case[k] for k in ("input_refs", "checksums") if k in case},
+        },
         "edition_guidance": guidance_signature(),
         "edition_analysis_grants": analysis_grants,
         "nodes": nodes,
@@ -165,14 +207,11 @@ def provision(tx, project_id, case, *, catalogue=None):
     return changed
 
 
-def verify_team(workflow, agents, project_id, code):
+def verify_team(workflow, agents, code):
     from .edition_guidance import skill_for
     from .edition_method import supported_signature
 
-    if (
-        workflow.get("definition_id") != workflow_id(project_id, code)
-        or workflow.get("edition_executor") != EDITION
-    ):
+    if workflow.get("definition_id") != workflow_id(code) or workflow.get("edition_executor") != EDITION:
         s.fail("case_team_invalid", "用例流程与新版冻结合同不符", 422)
     by_id = {agent["agent_id"]: agent for agent in agents}
     signed = workflow.get("edition_guidance")
@@ -181,7 +220,7 @@ def verify_team(workflow, agents, project_id, code):
     if [n["id"] for n in workflow["nodes"]] != list(STAGES):
         s.fail("case_team_invalid", "用例需要解析、分析、审核三个节点", 422)
     for i, node in enumerate(workflow["nodes"]):
-        aid = role_id(project_id, code, node["id"])
+        aid = role_id(code, node["id"])
         agent = by_id.get(aid, {})
         stage = node["id"]
         if signed and stage != "prepare":
@@ -195,7 +234,7 @@ def verify_team(workflow, agents, project_id, code):
             or agent.get("edition_executor") != EDITION
             or agent.get("case_role") != node["id"]
             or agent.get("parameters") != {"case_stage": node["id"]}
-            or agent.get("project_id") != project_id
+            or agent.get("project_id") != s.library.LIBRARY_ID
             or agent.get("model_policy") != "cloud"
             or agent.get("tool_ids") != ["case_analysis"]
             or not agent.get("built_in")
@@ -222,57 +261,62 @@ def freeze(case, inputs, body):
     }
 
 
-def upgrade(project_id, case_id, user, repository):
+def upgrade(case_id, user, repository):
     from ..platform.tool_registry import catalog as tool_catalog
+    from .edition_guidance import skill_for
 
+    if user["role"] != "admin":
+        s.fail("permission_denied", "仅管理员可以更新系统场景", 403)
     with repository.transaction() as tx:
-        project = s.project_access(project_id, user, True, tx)
-        cases = (project.get("scenario_edition") or {}).get("cases", {})
-        if case_id is not None and case_id not in cases:
-            s.fail("case_not_found", "未找到项目内的公开用例", 404)
-        selected = [cases[case_id]] if case_id is not None else cases.values()
+        tx.lock_project_initialization()
+        cases = {**catalog(), **profiles(tx)}
+        if case_id and case_id not in cases:
+            s.fail("case_not_found", "此场景不在当前目录", 404)
+        selected = [cases[case_id]] if case_id else cases.values()
         catalogue = tool_catalog(include_readiness=False)
         changes = {"created": [], "updated": []}
+        skills = {skill["id"] for skill in catalogue["skills"] if not skill["external"]}
         for case in selected:
-            if case.get("input_refs"):
-                delta = provision(tx, project_id, case, catalogue=catalogue)
-                for key, ids in delta.items():
-                    changes[key].extend(ids)
-        if any(changes.values()):
-            s.audit(tx, project_id, "casework.edition_roles_upgraded", project_id, user, changes)
+            code = case["id"]
+            if any(skill_for(stage, code) not in skills for stage in ("analyze", "review")):
+                if case_id:
+                    s.fail("missing_skill", "该场景所需的技能暂不可用，请恢复对应的技能文档。", 409)
+                changes.setdefault("unavailable", []).append(code)
+                continue
+            for key, ids in provision(tx, case, catalogue=catalogue).items():
+                changes[key].extend(ids)
+        if changes["created"] or changes["updated"]:
+            s.audit(
+                tx, s.library.LIBRARY_ID, "casework.edition_roles_upgraded", case_id or "*", user, changes
+            )
         return changes
 
 
-def directory(project, repository=None):
-    edition = project.get("scenario_edition")
-    if not edition:
-        return None
+def directory(project, repository):
     from .edition_method import guidance_signature
 
-    pid = project["id"]
-    # Fetch only published workflow metadata. Original files and full skill packages
-    # are unnecessary for browsing the case list.
-    pins = {}
-    if repository is not None:
-        flows = repository.project_records_by_id(
-            "workflows", pid, (workflow_id(pid, code) for code in edition["cases"])
-        )
-        versions = repository.project_records_by_id(
-            "workflow_versions",
-            pid,
-            (
-                f"{wid}:{flow['current_version']}"
-                for wid, flow in flows.items()
-                if flow.get("status") == "published"
-            ),
-        )
-        pins = {version["definition_id"]: version for version in versions.values()}
+    pid = s.library.LIBRARY_ID
+    try:
+        cases = catalog()
+    except (OSError, ValueError):
+        cases = profiles(repository)
+    flows = repository.project_records_by_id("workflows", pid, (workflow_id(code) for code in cases))
+    versions = repository.project_records_by_id(
+        "workflow_versions",
+        pid,
+        (
+            f"{wid}:{flow['current_version']}"
+            for wid, flow in flows.items()
+            if flow.get("status") == "published"
+        ),
+    )
+    pins = {version["definition_id"]: version for version in versions.values()}
     signature = guidance_signature()
     entries = []
-    for code, case in sorted(edition["cases"].items()):
-        ready = bool(case.get("input_refs"))
-        wid = workflow_id(pid, code)
+    for code, metadata in sorted(cases.items()):
+        wid = workflow_id(code)
         pin = pins.get(wid, {})
+        case = with_sources(pin.get("scenario_template", metadata), project)
         grants = pin.get("edition_analysis_grants") or {}
         role = {
             "stage": "analyze",
@@ -295,8 +339,9 @@ def directory(project, repository=None):
                 "edition": EDITION,
                 "scope_note": case["scope"],
                 "role_contract": role,
-                "installed": ready,
-                "project_tools_current": ready and pin.get("edition_guidance") == signature,
+                "published": bool(pin),
+                "requires_inputs": not case["input_refs"],
+                "tools_current": pin.get("edition_guidance") == signature,
                 "workflow_id": wid,
                 "case_request": {
                     "name": case["title"],

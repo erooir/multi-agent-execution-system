@@ -220,24 +220,12 @@ test("任务专属与独立评测快照不冒充复用资产，工具缺依赖�
 }) => {
   await management(page);
   await workspacePage(page, "智能体");
-  await page.locator(".hub-agent-filters summary").click();
-  await expect(
-    page
-      .locator(".agent-registry-counts")
-      .getByText("可复用 · 已发布", { exact: true })
-      .locator(".."),
-  ).toContainText("0");
-  await page.getByLabel("智能体使用范围").selectOption("task");
-  await expect(page.locator(".hub-card")).toHaveCount(1);
-  await page.locator(".hub-card").click();
-  const dialog = page.getByRole("dialog");
-  await expect(
-    dialog.getByRole("heading", { name: "任务专属智能体" }),
-  ).toBeVisible();
-  await expect(
-    dialog.getByRole("button", { name: "编辑定义", exact: true }),
-  ).toHaveCount(0);
-  await page.keyboard.press("Escape");
+  await expect(page.locator(".hub-agent-filters summary")).toHaveText(
+    "筛选智能体 · 0 / 0",
+  );
+  await expect(page.locator(".hub-card")).toHaveCount(0);
+  await expect(page.getByText("本任务分析员")).toHaveCount(0);
+  await expect(page.getByText("独立评测分析员")).toHaveCount(0);
   await workspacePage(page, "工具箱");
   await expect(page.getByText(/当前部署已就绪 1 \/ 2 项/)).toBeVisible();
   await page.getByLabel("工具分类").selectOption("scripts");

@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.app import auth
+from backend.app.casework import team
 from backend.app.platform import questions, runtime, service
 from backend.app.platform.contracts import QuestionInput
 from backend.tests import test_v2_platform as fixtures
@@ -21,6 +22,8 @@ QUESTION = "请计算北半球9月海冰范围相对基线的差异和排名。"
 
 def setup_question(db):
     p = project(db)
+    # Historical, already published roles. New installations use the public editions.
+    team.install(p["id"], ADMIN, db, case_id="G03")
     db.put("projects", {**p, "members": [ADMIN["id"], REQUESTER["id"]]})
     with auth.store.transaction() as tx:
         auth._insert_record(tx, "users", dict(REQUESTER))
@@ -77,6 +80,7 @@ async def test_real_worker_question_only_owner_can_read_and_revocation_hides_eve
 
 async def test_natural_questions_build_then_reuse_roles_and_repair_failed_clause_pairing(db):
     pid, _ = setup_question(db)
+    team.install(pid, ADMIN, db, case_id="T06")
     asset(
         db,
         {"id": pid},
@@ -244,6 +248,7 @@ def test_all_event_answers_show_actual_claims_and_missing_business_fields():
 async def test_business_gap_makes_list_and_detail_partial_without_bulk_products(db):
     pid, _ = setup_question(db)
     p = {"id": pid}
+    team.install(pid, ADMIN, db, case_id="B06")
     records = document_samples("B06")
     srcs = {r["source_id"] for r in records}
     for src in srcs:
@@ -276,6 +281,7 @@ async def test_regular_business_answers_contain_the_actual_words_or_numbers(db, 
     db.put("projects", {**p, "members": [ADMIN["id"], REQUESTER["id"]]})
     with auth.store.transaction() as tx:
         auth._insert_record(tx, "users", dict(REQUESTER))
+    team.install(pid, ADMIN, db, case_id=code)
     records = document_samples(code)
     for src in {r["source_id"] for r in records}:
         asset(
