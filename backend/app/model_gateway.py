@@ -1093,7 +1093,24 @@ class ModelGateway:
                 output_schema=output_schema,
                 use_json_mode=bool(output_schema) and not upstream,
             )
-            if json_mode or output_schema:
+            # A planning turn can include prior assistant actions and their observations.
+            if isinstance(prompt, list):
+                if not prompt or any(
+                    not isinstance(m, dict)
+                    or set(m) != {"role", "content"}
+                    or m["role"] not in ("user", "assistant")
+                    or not isinstance(m["content"], str)
+                    for m in prompt
+                ):
+                    raise ValueError("规划消息格式无效")
+                if not upstream:
+                    model.temperature = 0
+                if json_mode or output_schema:
+                    prompt = [
+                        *prompt[:-1],
+                        {**prompt[-1], "content": prompt[-1]["content"] + "\n请仅输出一个合法JSON对象。"},
+                    ]
+            elif json_mode or output_schema:
                 prompt = str(prompt) + "\n请仅输出一个合法JSON对象。"
             try:
                 media = [
@@ -1102,7 +1119,9 @@ class ModelGateway:
                     else Image(url=value)
                     for value in (images or [])
                 ]
-                output = await agent.arun(str(prompt), images=media or None)
+                output = await agent.arun(
+                    prompt if isinstance(prompt, list) else str(prompt), images=media or None
+                )
             except (BudgetExceeded, ModelRequestCancelled, PermissionError):
                 raise
             except Exception as exc:  # noqa: BLE001 - SDK errors must not expose credentials or request contents.

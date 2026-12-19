@@ -32,6 +32,10 @@ def site(db, monkeypatch):
 
 
 def model_double(monkeypatch, source, delivery, *, missing=()):
+    from backend.tests import planning_fixtures as planning
+
+    planning.sandbox(monkeypatch)
+
     async def complete(prompt, *, purpose, **kwargs):
         if purpose.startswith("task_case_"):
             data = {
@@ -55,7 +59,11 @@ def model_double(monkeypatch, source, delivery, *, missing=()):
                 "evidence_refs": [source["id"]],
                 "suggested_changes": [],
             }
-        return {"text": json.dumps(data, ensure_ascii=False), "request_id": purpose, "model": "synthetic"}
+        return {
+            "text": json.dumps(planning.reply(prompt, data), ensure_ascii=False),
+            "request_id": purpose,
+            "model": "synthetic",
+        }
 
     async def agent(agent, prompt, bindings, **kwargs):
         native = {tool.name: tool for tool in kwargs["native_tools"] if hasattr(tool, "name")}

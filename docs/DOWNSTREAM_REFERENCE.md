@@ -1213,7 +1213,7 @@ tracking 给出跟踪对象，recommendations 给出下一步建议。
 
 `POST /v1/workflows/draft`
 
-管理员或操作员生成可编辑草稿。默认按技能名和关键词本地匹配。显式传 public_egress_authorized=true 时复用任务模型规划，可能计费，失败返回错误。两种方式都只返回图，不建任务、不执行、不发布。
+管理员或操作员生成可编辑草稿。默认按技能名和关键词本地匹配。传 public_egress_authorized=true 时由模型设计，在本机隔离容器内生成并检查流程。默认最多请求一次，一次生成时提供可选技能。将 max_planning_requests 设为 2 至 8 时可按需查看技能详情、咨询和修订，须在总次数内确认方案。整次草稿限 1 元，失败返回错误。两种方式都只返回图，不建任务、不执行、不发布。
 
 ### 请求参数
 
@@ -1222,7 +1222,8 @@ tracking 给出跟踪对象，recommendations 给出下一步建议。
 | `project_id` | string | 否 | 调用方工作空间，可省略。最少字符 1。最多字符 100。默认 `"system"` |
 | `description` | string | 是 | 自然语言任务描述，支持技能名、先后和并行提示。最少字符 2。最多字符 1200 |
 | `agent_id` | string / null | 否 | 限定智能体，不填优先已发布文本分析智能体。最少字符 1。最多字符 100。默认 `null` |
-| `public_egress_authorized` | boolean | 否 | true 授权将公开描述和可用技能信息交给模型规划一次，省略或 false 按本地规则生成。默认 `false` |
+| `public_egress_authorized` | boolean | 否 | true 允许模型根据公开描述和可用技能在隔离环境中生成流程，省略或 false 时只生成本地骨架。默认 `false` |
+| `max_planning_requests` | integer | 否 | 模型请求总上限。默认 1 次直接生成，2 至 8 次可按需查阅技能、咨询和修订，须在上限内确认。整次草稿限 1 元。最小值 1。最大值 8。默认 `1` |
 
 完整请求　`POST /v1/workflows/draft`
 
@@ -1239,7 +1240,8 @@ tracking 给出跟踪对象，recommendations 给出下一步建议。
 {
   "project_id": "demo-project",
   "description": "核对原文证据并回答问题",
-  "public_egress_authorized": true
+  "public_egress_authorized": true,
+  "max_planning_requests": 1
 }
 ```
 

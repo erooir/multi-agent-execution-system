@@ -6,7 +6,7 @@ import pytest
 
 from backend.app import auth
 from backend.app import model_gateway as gateway
-from backend.app.platform.task_case_contracts import ExecutionPlan
+from backend.tests import planning_fixtures as planning
 from backend.tests import test_downstream_v1 as downstream
 from backend.tests import test_intranet_model as intranet
 
@@ -18,6 +18,7 @@ URL = "/v1/workflows/draft"
 
 @pytest.fixture
 def editor(site, monkeypatch):
+    planning.sandbox(monkeypatch)
     client, user, body, _ = site
     user.update(downstream.fixtures.ADMIN, username=downstream.fixtures.ADMIN["id"])
     auth.store.save("users", user)
@@ -65,20 +66,21 @@ def test_authorized_model_draft_is_editable_without_execution(db, editor, monkey
     bindings = {v["skill_id"]: v for v in catalog if v["agent_id"] == body["agent_id"]}
     calls = []
 
-    async def complete(prompt, *, purpose, run_id, output_schema, **kwargs):
+    async def complete(prompt, *, purpose, run_id, **kwargs):
         calls.append(purpose)
         scope = gateway._request_scope.get()
         assert scope.task_id == run_id and scope.allow_external and scope.max_cost_cny == 1
         scope.before_dispatch()
-        with pytest.raises(gateway.ModelCallError, match="只允许一次"):
+        with pytest.raises(gateway.ModelCallError, match="已用完"):
             scope.before_dispatch()
-        assert output_schema is ExecutionPlan and kwargs["json_mode"]
-        data = json.loads(prompt)
-        assert set(data) == {"goal", "skills", "required_output"}
-        assert data["goal"] == body["description"] and not kwargs.get("evidence")
-        assert {v["id"] for v in data["skills"]} == set(bindings)
-        assert body["agent_id"] not in prompt and body["project_id"] not in prompt
-        return {"text": json.dumps(proposal())}
+        assert not kwargs.get("output_schema") and kwargs["json_mode"]
+        data = json.loads(prompt[0]["content"])
+        assert data["task"]["goal"] == body["description"] and not kwargs.get("evidence")
+        assert {v["id"] for v in data["catalog"]["capabilities"]} == set(bindings)
+        assert body["agent_id"] not in str(prompt) and body["project_id"] not in str(prompt)
+        assert "compute_plan" in {v["name"] for v in data["tools"]}
+        assert "update_plan" not in {v["name"] for v in data["tools"]}
+        return {"text": json.dumps(planning.action(proposal()))}
 
     monkeypatch.setattr(gateway.model_gateway, "complete", complete)
     tables = ("agents", "workflows", "task_cases", "tasks", "plan_versions")
@@ -107,15 +109,15 @@ def test_authorized_model_draft_is_editable_without_execution(db, editor, monkey
 
 
 async def test_draft_via_gateway_then_run_saved_parallel_template(db, editor, site, endpoint, monkeypatch):
-    # The loopback provider returns a fixed JSON plan. Use the production SDK and metered transport.
+    # Loopback provider, real SDK and meter, synthetic computation receipt.
     client, body = editor
     model, seen, options = endpoint
-    options["replies"] = [json.dumps(proposal(), ensure_ascii=False)]
+    options["replies"] = [json.dumps(planning.action(proposal()), ensure_ascii=False)]
     monkeypatch.setattr(gateway, "model_gateway", model)
     existing = db.list("workflows")
     response = client.post(URL, json=body)
     assert response.status_code == 200, response.text
-    assert len(seen) == 1 and seen[0][2]["response_format"]["type"] == "json_schema"
+    assert len(seen) == 1 and seen[0][2]["response_format"]["type"] == "json_object"
     assert model.usage()["request_count"] == 1
     assert not db.list("tasks") and db.list("workflows") == existing
     graph = response.json()
@@ -180,7 +182,7 @@ def test_model_failures_never_fall_back_to_rules(db, editor, monkeypatch):
     ]:
         plan = proposal()
         plan["steps"][1].update(change)
-        replies.append(json.dumps(plan))
+        replies.append(json.dumps(planning.action(plan)))
         result = client.post(URL, json=body)
         assert result.status_code == 422 and result.json()["detail"]["code"] == "invalid_draft_plan"
     for reply, status, code in [
@@ -220,8 +222,86 @@ def test_permissions_rechecked_after_model_call(db, editor, monkeypatch):
     async def revoke(*args, **kwargs):
         gateway._request_scope.get().before_dispatch()
         db.put("agents", {**db.get("agents", agent_id), "status": "archived"})
-        return {"text": json.dumps(proposal())}
+        return {"text": json.dumps(planning.action(proposal()))}
 
     monkeypatch.setattr(gateway.model_gateway, "complete", revoke)
     result = client.post(URL, json={**body, "agent_id": agent_id})
     assert result.status_code == 403 and result.json()["detail"]["code"] == "skill_denied"
+
+
+def test_multi_request_draft_reviews_skill_versions_and_stays_a_draft(db, editor, monkeypatch):
+    client, body = editor
+    drafts = db.list("workflows")
+    calls = []
+
+    async def complete(prompt, *, purpose, **kwargs):
+        scope = gateway._request_scope.get()
+        assert scope.max_cost_cny == 1
+        scope.before_dispatch()
+        calls.append(json.loads(prompt[0]["content"]))
+        if len(calls) == 1:
+            assert "inspect_capability" in {t["name"] for t in calls[0]["tools"]}
+            assert "required_tools" not in calls[0]["catalog"]["capabilities"][0]
+            return {"text": json.dumps(planning.action(proposal()))}
+        assert len(calls) == 2 and calls[1]["remaining_physical_requests"] == 1
+        details = calls[1]["selected_capability_details"]
+        assert {v["id"] for v in details} == {"evidence-analysis", "table-analysis"}
+        assert all(v["version"] and v["permissions"]["fixed_binding"] for v in details)
+        assert all(t["version"] and t["input_schema"] for v in details for t in v["tool_details"])
+        assert all(v["skills"][0]["input_types"] for v in details)
+        return {
+            "text": json.dumps({"tool": "submit", "arguments": {"expected_revision": calls[-1]["revision"]}})
+        }
+
+    monkeypatch.setattr(gateway.model_gateway, "complete", complete)
+    for cap in (0, 9):
+        assert client.post(URL, json={**body, "max_planning_requests": cap}).status_code == 422
+    response = client.post(URL, json={**body, "max_planning_requests": 2})
+    assert response.status_code == 200, response.text
+    assert response.json()["delivery_node"] == "merge"
+    assert len(calls) == 2 and not db.list("tasks") and drafts == db.list("workflows")
+
+
+def test_missing_planner_container_never_spends_or_breaks_local_draft(editor, monkeypatch):
+    from backend.app.platform import script_sandbox
+
+    client, body = editor
+
+    def unavailable():
+        raise script_sandbox.PlanningUnavailable("请先启动本机容器服务。")
+
+    monkeypatch.setattr(script_sandbox, "planning_environment", unavailable)
+    response = client.post(URL, json=body)
+    assert response.status_code == 503 and response.json()["detail"]["code"] == "planning_sandbox_unavailable"
+    assert client.post(URL, json={**body, "public_egress_authorized": False}).status_code == 200
+
+
+def test_draft_keeps_source_and_predecessor_on_the_same_node(db, editor, monkeypatch):
+    from backend.app.platform import script_sandbox
+
+    client, body = editor
+    compute = script_sandbox.run_planning_program
+
+    def include_original(*args):
+        receipt = compute(*args)
+        out = json.loads(receipt["stdout"])
+        node = next(n for n in out["plan"]["nodes"] if n["id"] == "merge")
+        node["inputs"].append({"name": "original", "kind": "PUBLIC", "source": "input", "output": ""})
+        receipt["stdout"] = json.dumps(out)
+        return receipt
+
+    monkeypatch.setattr(script_sandbox, "run_planning_program", include_original)
+
+    async def complete(*args, **kwargs):
+        return {"text": json.dumps(planning.action(proposal()))}
+
+    monkeypatch.setattr(gateway.model_gateway, "complete", complete)
+    response = client.post(URL, json=body)
+    assert response.status_code == 200, response.text
+    links = response.json()["links"]
+    assert {(e["from"], e["data_type"]) for e in links if e["to"] == "merge"} == {
+        ("input", "sources"),
+        ("read", "analysis"),
+        ("count", "analysis"),
+    }
+    assert not db.list("tasks")

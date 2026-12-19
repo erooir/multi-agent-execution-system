@@ -63,7 +63,7 @@ async def test_template_executes_same_pinned_role_twice_with_distinct_grants(sit
         return await run_agent(agent, *args, **kwargs)
 
     monkeypatch.setattr(runtime.model_gateway, "run_agent", observe)
-    for function in ("catalog", "prior_experience", "planning_prompt"):
+    for function in ("catalog", "prior_experience", "construct"):
         monkeypatch.setattr(task_case_runtime, function, lambda *a, **kw: pytest.fail("不应调用自主规划"))
     url = downstream.post(
         client, "research/qa", {**body, **params, "workflow_id": wid, "workflow_version": 1}

@@ -28,7 +28,7 @@ from .asset_originals import file_fields
 from .contracts import AgentInput
 from .db import TERMINAL
 from .task_case_contracts import DataSubmissionInput, TaskCaseInput
-from .tool_registry import catalog, freeze_bindings, validate_frozen
+from .tool_registry import freeze_bindings, validate_frozen
 
 EDITABLE = {"awaiting_data", "ready", "failed", "partial", "cancelled"}
 FORMATS = ["PDF", "DOCX", "TXT", "JSON", "CSV", "XLSX", "PNG", "JPEG", "MP3", "WAV", "MP4"]
@@ -480,34 +480,6 @@ def submit(case_id, body, user, repository, *, replace_sources=False):
         return view(tx, row, user)
 
 
-def _provision_generic(tx, row):
-    available = catalog()
-    # This initial immutable agent only bounds the planner. Its per-step successors
-    # are independently frozen before any user processing node starts.
-    readiness = available.get("readiness", {}).get("tools", {})
-    tools = [
-        t
-        for t in available["tools"]
-        if not t.get("external") and readiness.get(t["id"], {}).get("available", True)
-    ]
-    tools = tools[:48]
-    ids = {t["id"] for t in tools} | {t["name"] for t in tools}
-    skills = [k for k in available["skills"] if not set(k["required_tools"]) - ids][:12]
-    return _save_scoped_agent(
-        tx,
-        row,
-        "bootstrap",
-        {
-            "label": "任务分析智能体",
-            "instructions": "依据当前任务规划，使用真实工具与可定位证据完成目标。",
-            "tool_ids": [t["id"] for t in tools],
-            "skill_ids": [k["id"] for k in skills],
-            "success_criteria": ["满足用户目标", "引用可核验", "明确缺口"],
-        },
-        available,
-    )
-
-
 def _save_scoped_agent(tx, row, suffix, step, available):
     if step.get("reuse_agent_id"):
         reuse = tx.get("agents", step["reuse_agent_id"])
@@ -594,58 +566,32 @@ def _save_scoped_agent(tx, row, suffix, step, available):
     return spec
 
 
-def _workflow(tx, row, agent, phase="execution"):
-    wid = f"tc-{row['id']}-{phase}-flow-{row['revision']}"
-    flow = {
-        "id": wid,
-        "project_id": row["project_id"],
-        "name": row["title"],
-        "description": "任务级顺序流程",
-        "task_type": "autonomous_analysis",
-        "status": "published",
-        "current_version": 1,
-        "scope": "task",
-        "task_case_id": row["id"],
-        "nodes": [
-            {
-                "id": "process",
-                "label": agent["name"],
-                "agent_id": agent["id"],
-                "agent_version": agent["current_version"],
-                "depends_on": [],
-                "config": {},
-            }
-        ],
-    }
-    existing = tx.get("workflows", wid)
-    if existing:
-        if all(existing.get(key) == value for key, value in flow.items() if key != "current_version"):
-            return wid
-        flow["current_version"] = (
-            max(
-                (v["version"] for v in tx.list("workflow_versions", row["project_id"], workflow_id=wid)),
-                default=existing["current_version"],
-            )
-            + 1
-        )
-    tx.put("workflows", flow)
-    tx.put(
-        "workflow_versions",
-        {
-            **flow,
-            "id": f"{wid}:{flow['current_version']}",
-            "definition_id": wid,
-            "workflow_id": wid,
-            "version": flow["current_version"],
-            "checksum": s.digest(flow),
-        },
+def _retryable(row, task):
+    return bool(
+        task
+        and not row.get("downstream")
+        and _run_status(row, task) in {"failed", "cancelled", "partial"}
+        and task["status"] in TERMINAL
+        and not row.get("execution_missing")
+        and (row["mode"] != "cloud" or row["public_egress_authorized"])
     )
-    return wid
 
 
-def start(case_id, user, repository):
+def start(case_id, user, repository, *, retry_of=None):
     with repository.transaction() as tx:
         row = required(tx, case_id, user, write=True)
+        # A repeated click or a response lost in transit cannot start the next revision again.
+        if retry_of:
+            if retry_of != row.get("task_id"):
+                if retry_of in row["task_ids"]:
+                    return view(tx, row, user)
+                s.fail("not_found", "未找到对应的执行记录", 404)
+            previous = tx.get("tasks", retry_of)
+            if not _retryable(row, previous):
+                s.fail("task_case_locked", "当前任务不能直接重试，请查看任务状态和资料要求。", 409)
+            row.update(task_id=None, revision=row["revision"] + 1, status="ready")
+            row = tx.put("task_cases", row)
+            s.audit(tx, row["project_id"], "task_case.retried", retry_of, user)
         if row.get("task_id"):
             return view(tx, row, user)
         if row["mode"] == "cloud" and not row["public_egress_authorized"]:
@@ -676,9 +622,7 @@ def start(case_id, user, repository):
                     "当前任意任务规划需要已配置模型；本地模式仅运行已接入的确定性分析能力",
                     422,
                 )
-            flow_id = row.get("downstream", {}).get("workflow_id") or _workflow(
-                tx, row, _provision_generic(tx, row)
-            )
+            flow_id = row.get("downstream", {}).get("workflow_id")
         from .task_requirements import remaining_budget
 
         remaining = remaining_budget(row)
@@ -711,8 +655,12 @@ def start(case_id, user, repository):
         row["task_ids"].append(task["id"])
         row["status"] = task["status"]
         row = tx.put("task_cases", row)
-        workflow = task["snapshot"]["workflow"]
-        nodes = workflow["nodes"]
+        s.audit(tx, row["project_id"], "task_case.started", case_id, user)
+        # Only a scenario already has an execution plan at intake. A new or
+        # explicitly bound skill graph gets its sole plan when the worker resolves it.
+        if not code:
+            return view(tx, row, user)
+        nodes = task["snapshot"]["workflow"]["nodes"]
         agents = {a["id"]: a for a in task["snapshot"]["agents"]}
         plan = {
             "id": task["id"] + ":intake",
@@ -721,12 +669,8 @@ def start(case_id, user, repository):
             "task_id": task["id"],
             "version": len(tx.list("plan_versions", row["project_id"], task_case_id=case_id)) + 1,
             "status": "frozen",
-            "reason": "已按指定版本绑定技能流程"
-            if workflow.get("source") == "downstream_v1"
-            else ("匹配已验证分析能力" if code else "能力边界已冻结，执行前由模型制定具体步骤"),
-            "steps": nodes
-            if workflow.get("source") == "downstream_v1"
-            else [
+            "reason": "按场景使用已发布的流程",
+            "steps": [
                 {
                     **node,
                     "tool_ids": [r["tool_id"] for r in agents[node["agent_id"]].get("tool_refs", [])],
@@ -739,7 +683,6 @@ def start(case_id, user, repository):
         }
         plan["checksum"] = s.digest(plan)
         tx.put("plan_versions", plan)
-        s.audit(tx, row["project_id"], "task_case.started", case_id, user)
         return view(tx, row, user)
 
 
@@ -996,17 +939,22 @@ def _aggregate_trace(tx, row, out, runs):
     if out.get("content_withheld"):
         return
     agents, tools, revisions, assessments = [], [], [], []
+    capability_names = {}
     for run in runs:
         nodes = tx.list("nodes", row["project_id"], task_id=run["id"])
         instances = tx.list("instances", row["project_id"], task_id=run["id"])
         definitions = {(a["id"], a.get("version", 1)): a for a in run["snapshot"]["agents"]}
         for node in nodes:
             key = (node["agent_id"], node["agent_version"])
-            saved = tx.get("agent_versions", f"{key[0]}:{key[1]}")
-            if key not in definitions and saved:
+            if key not in definitions and (saved := tx.get("agent_versions", f"{key[0]}:{key[1]}")):
                 definitions[key] = {**saved, "id": key[0]}
         names = {a["id"]: a["name"] for a in definitions.values()}
         for a in definitions.values():
+            for kind in ("tools", "skills"):
+                for item in (a.get("runtime_bindings") or {}).get(kind, []):
+                    name = item.get("label") or item.get("name")
+                    if name:
+                        capability_names[item["id"]] = name
             own = [
                 i
                 for i in instances
@@ -1056,7 +1004,13 @@ def _aggregate_trace(tx, row, out, runs):
             for n in nodes
             if (n.get("output") or {}).get("assessment_review")
         )
-    out["trace"].update(agents=agents, tools=tools, revisions=revisions, assessment_reviews=assessments)
+    out["trace"].update(
+        agents=agents,
+        tools=tools,
+        revisions=revisions,
+        assessment_reviews=assessments,
+        capability_names=capability_names,
+    )
 
 
 def _generated_files(tx, row, task, content, sandbox_runs):
@@ -1283,75 +1237,6 @@ def view(tx, row, user, *, summary=False):
             }
             for run in sandbox_runs
         ]
-        nodes = tx.list("nodes", row["project_id"], task_id=task["id"])
-        instances = tx.list("instances", row["project_id"], task_id=task["id"])
-        historical_agents = {(a["id"], a.get("version", 1)): a for a in task["snapshot"]["agents"]}
-        for node in nodes:
-            key = (node["agent_id"], node["agent_version"])
-            if key not in historical_agents:
-                saved = tx.get("agent_versions", f"{key[0]}:{key[1]}")
-                if saved:
-                    historical_agents[key] = {**saved, "id": key[0]}
-        for a in historical_agents.values():
-            own = [i for i in instances if i["agent_id"] == a["id"]]
-            out["trace"]["agents"].append(
-                {
-                    "id": a["id"],
-                    "name": a["name"],
-                    "version": a.get("version", 1),
-                    "scope": a.get("scope", "reusable"),
-                    "instances": len(own),
-                    "status": own[-1]["status"] if own else "pending",
-                }
-            )
-        out["trace"]["tools"] = [
-            {
-                k: call.get(k)
-                for k in (
-                    "id",
-                    "capability_id",
-                    "status",
-                    "revision",
-                    "duration_ms",
-                    "node_id",
-                    "summary",
-                    "error_code",
-                )
-            }
-            for call in task.get("tool_calls", [])
-        ]
-        out["trace"]["revisions"] = task.get("repair_history", [])
-        names = {a["id"]: a["name"] for a in historical_agents.values()}
-        out["trace"]["assessment_reviews"] = [
-            {
-                "agent_id": node["agent_id"],
-                "agent_name": names.get(node["agent_id"], ""),
-                "node_id": node["node_id"],
-                "revision": node.get("attempt", 1) - 1,
-                **node["output"]["assessment_review"],
-            }
-            for node in nodes
-            if (node.get("output") or {}).get("assessment_review")
-        ]
-        model_ids = sorted(
-            {(n.get("output") or {}).get("model") for n in nodes if (n.get("output") or {}).get("model")}
-        )
-        from .runtime import _usage
-
-        usage = _usage(task["id"], task["request"]["mode"])
-        out["usage"] = usage
-        out["trace"]["models"] = (
-            [
-                {
-                    "model": "、".join(model_ids) or "网关模型",
-                    "requests": usage.get("request_count"),
-                    "cost_cny": usage.get("cost_cny"),
-                    "scope": "task_total",
-                }
-            ]
-            if usage.get("request_count")
-            else []
-        )
         if task["status"] in TERMINAL:
             from .question_answers import deliver
 
@@ -1426,11 +1311,36 @@ def view(tx, row, user, *, summary=False):
                         )
             out["reason_code"] = task.get("reason_code")
     _aggregate_trace(tx, row, out, runs)
+    used = out["usage"].get("total_cny")
+    out["can_retry"] = (
+        not withheld
+        and _retryable(row, task)
+        and (row["mode"] != "cloud" or used is None or round(row["max_cost_cny"] - used, 6) > 0)
+    )
+    if task and not withheld and task["status"] not in TERMINAL:
+        journal = (task.get("planning_checkpoint") or {}).get("journal")
+        if journal:
+            events = journal.get("events") or []
+            out["planning"] = {
+                "calls": journal["calls"],
+                "runs": len(journal.get("compute_runs", {})),
+                "reviewing": bool(
+                    events and events[-1]["status"] == "DETAILS_AVAILABLE_REVIEW_BEFORE_COMMIT"
+                ),
+                "consulting": bool((journal.get("pending") or {}).get("consult")),
+                "correcting": bool(
+                    events
+                    and (
+                        events[-1].get("error")
+                        or any(c["severity"] == "ERROR" for c in events[-1].get("checks", []))
+                    )
+                ),
+            }
     stages = [
         ("created", "分析资料需求"),
         ("data", "准备资料"),
-        ("plan", "规划与匹配智能体"),
-        ("execute", "调用工具执行"),
+        ("plan", "安排处理步骤"),
+        ("execute", "执行任务"),
         ("review", "自动审核与修订"),
         ("deliver", "交付结果"),
     ]
@@ -1449,7 +1359,9 @@ def view(tx, row, user, *, summary=False):
     }.get(out["status"], 1)
     if out["status"] in {"failed", "cancelled"} and task:
         active = (
-            4
+            0
+            if task.get("task_case_phase") == "requirements"
+            else 4
             if task.get("quality_verdict")
             else 3
             if tx.list("nodes", row["project_id"], task_id=task["id"])

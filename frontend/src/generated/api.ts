@@ -2724,10 +2724,16 @@ export interface components {
             agent_id?: string | null;
             /**
              * Public Egress Authorized
-             * @description true 授权将公开描述和可用技能信息交给模型规划一次，省略或 false 按本地规则生成
+             * @description true 允许模型根据公开描述和可用技能在隔离环境中生成流程，省略或 false 时只生成本地骨架
              * @default false
              */
             public_egress_authorized: boolean;
+            /**
+             * Max Planning Requests
+             * @description 模型请求总上限。默认 1 次直接生成，2 至 8 次可按需查阅技能、咨询和修订，须在上限内确认。整次草稿限 1 元
+             * @default 1
+             */
+            max_planning_requests: number;
         };
         /** Entry */
         Entry: {
@@ -4936,7 +4942,9 @@ export interface operations {
     };
     start_api_v2_task_cases__case_id__start_post: {
         parameters: {
-            query?: never;
+            query?: {
+                retry_of?: string | null;
+            };
             header?: never;
             path: {
                 case_id: string;

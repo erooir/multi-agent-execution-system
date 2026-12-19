@@ -655,8 +655,26 @@ function TaskDetail({
         {taskCaseActive.has(task.status) && (
           <p className="taskcase-notice" role="status">
             {task.status === "analyzing_requirements"
-              ? "平台正在分析任务目标与资料需求。若无需补充资料，将自动进入执行；关闭页面后任务仍会继续。"
-              : "平台正在自主执行，关闭页面后任务仍会继续。审核发现问题时会在允许的次数与费用内调整处理流程。"}
+              ? "正在判断需要哪些资料。如果现有信息足够，会自动继续。"
+              : task.planning
+                ? (task.planning.correcting
+                    ? "上次方案没有通过检查，正在调整。"
+                    : task.planning.consulting
+                      ? "正在请规划助手核对方案。"
+                      : task.planning.reviewing
+                        ? "正在核对所选能力能否完成这些步骤。"
+                        : "正在安排分工，检查各步所需的资料和前后顺序。") +
+                  `本轮已请求模型 ${task.planning.calls} 次，计算流程 ${task.planning.runs} 次。`
+                : task.status === "planning"
+                  ? "正在确定处理步骤和参与的智能体。"
+                  : task.status === "evaluating"
+                    ? "正在核对结果和你的交付要求。"
+                    : task.status === "revising"
+                      ? "正在根据审核意见调整处理步骤。"
+                      : task.status === "running"
+                        ? "智能体正在处理任务。"
+                        : "任务已提交，正在等待处理。"}
+            关闭页面后任务仍会继续。
           </p>
         )}
         {canSubmit && (
@@ -684,9 +702,14 @@ function TaskDetail({
             </button>
           </div>
         )}
-        {canSubmit && resumable && (
+        {canSubmit && resumable && !withheld && (
           <p className="taskcase-notice">
-            执行记录和已用费用已保留。补充资料后，可以在本任务中继续。
+            已保留执行记录和费用。
+            {task.can_retry
+              ? "重试会使用现有资料，沿用本任务的剩余额度。"
+              : task.can_add_materials
+                ? "补充资料后可以继续。"
+                : ""}
           </p>
         )}
       </section>
@@ -915,6 +938,31 @@ function Requirements({
                 </button>
               )}
             </form>
+          )}
+          {task.can_retry && task.task_id && !materialCount(materials) && (
+            <button
+              className="primary"
+              disabled={saving || consenting}
+              onClick={async () => {
+                setSaving(true);
+                setError("");
+                try {
+                  onChange(
+                    await post(
+                      path(task.id) +
+                        "/start?retry_of=" +
+                        encodeURIComponent(task.task_id!),
+                    ),
+                  );
+                } catch (e) {
+                  setError((e as Error).message);
+                } finally {
+                  setSaving(false);
+                }
+              }}
+            >
+              {saving ? "正在提交…" : "用现有资料重试"}
+            </button>
           )}
           {task.mode === "cloud" &&
             !task.public_egress_authorized &&
@@ -1249,10 +1297,18 @@ function Result({ task }: { task: TaskCase }) {
 
 function Execution({ task }: { task: TaskCase }) {
   const trace = task.trace || {};
-  const plans = task.plans || [];
+  const plans = (task.plans || []).filter((p) => p.phase !== "requirements");
+  const processing = (task.runs || []).filter(
+    (r) =>
+      r.phase !== "requirements" &&
+      r.id !== task.requirements_analysis?.task_id,
+  );
   const agents: Record<string, any>[] = trace.agents || [];
   const models: Record<string, any>[] = trace.models || [];
   const tools: Record<string, any>[] = trace.tools || [];
+  const capabilities = new Map<string, string>(
+    Object.entries(trace.capability_names ?? {}),
+  );
   const revisions: Record<string, any>[] = trace.revisions || [];
   const assessmentReviews: Record<string, any>[] =
     trace.assessment_reviews || [];
@@ -1267,23 +1323,23 @@ function Execution({ task }: { task: TaskCase }) {
           <span>规划、执行与审核记录</span>
         </summary>
         <p className="taskcase-muted">
-          以下来自实际保存的记录。节点执行完成与结果通过审核分别展示。
+          这里可以查看处理步骤、每步的分工和最后的审核结果。
         </p>
         {!plans.length && !agents.length && !review && (
-          <p>资料就绪后，平台会生成执行计划；实际调用记录将在运行后出现。</p>
+          <p>资料就绪后会生成流程，开始执行后可以在这里查看进度。</p>
         )}
         {!!task.runs?.length && (
           <div className="taskcase-execution-section">
             <h3>实际执行阶段</h3>
             <ol className="taskcase-run-list">
-              {task.runs.map((run, index) => (
+              {task.runs.map((run) => (
                 <li key={run.id}>
                   <div className="taskcase-row">
                     <strong>
                       {run.phase === "requirements" ||
                       run.id === task.requirements_analysis?.task_id
                         ? "资料需求分析"
-                        : `任务处理 ${index + 1}`}
+                        : `任务处理 ${processing.indexOf(run) + 1}`}
                     </strong>
                     <State status={run.status} />
                   </div>
@@ -1291,13 +1347,13 @@ function Execution({ task }: { task: TaskCase }) {
                     开始：{time(run.created_at)}
                     {run.finished_at ? ` · 结束：${time(run.finished_at)}` : ""}
                   </small>
-                  {run.reason_code && <p>{run.reason_code}</p>}
+                  {run.reason_code && <p>{taskFailure(run.reason_code)}</p>}
                 </li>
               ))}
             </ol>
           </div>
         )}
-        <ExecutionPlanHistory plans={plans} />
+        <ExecutionPlanHistory plans={plans} capabilities={capabilities} />
         {!!agents.length && (
           <div className="taskcase-execution-section">
             <h3>实际参与的智能体</h3>
@@ -1389,7 +1445,9 @@ function Execution({ task }: { task: TaskCase }) {
                   {tools.map((t, i) => (
                     <tr key={t.id || i}>
                       <td>
-                        <code>{t.capability_id}</code>
+                        <span title={t.capability_id}>
+                          {capabilities.get(t.capability_id) || t.capability_id}
+                        </span>
                       </td>
                       <td>{(t.revision || 0) + 1}</td>
                       <td>

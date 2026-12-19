@@ -198,7 +198,7 @@ def validate_code(code):
             and node.func.id in {"eval", "exec", "compile", "__import__"}
         ):
             raise ValueError("sandbox_dynamic_code_denied")
-    # Static checks are usability checks, not the isolation boundary. Podman is mandatory.
+    # Static checks are usability checks, not the isolation boundary. Container isolation is mandatory.
     return hashlib.sha256(code.encode()).hexdigest()
 
 
@@ -409,3 +409,171 @@ def run_script(code, sources, *, timeout_seconds=30, checkpoint=lambda: None, wo
                 timeout=15,
                 check=False,
             )
+
+
+# A planner receives only a bounded JSON packet on stdin. It has no volume mounts.
+PLANNING_WRAPPER = r"""
+import json, pathlib, resource, subprocess, sys, time
+packet = json.load(sys.stdin)
+pathlib.Path('/input/payload.json').write_text(json.dumps(packet['payload'], ensure_ascii=False), encoding='utf8')
+pathlib.Path('/tmp/program.py').write_text(packet['code'], encoding='utf8')
+def limits():
+    resource.setrlimit(resource.RLIMIT_CPU, (60, 65))
+    resource.setrlimit(resource.RLIMIT_FSIZE, (1048576, 1048576))
+start = time.monotonic()
+with open('/tmp/stdout', 'w') as output, open('/tmp/stderr', 'w') as errors:
+    try:
+        done = subprocess.run([sys.executable, '-I', '-u', '/tmp/program.py'],
+            cwd='/tmp', stdout=output, stderr=errors, timeout=75, preexec_fn=limits,
+            env={'PATH': '/usr/local/bin:/usr/bin:/bin', 'PYTHONHASHSEED': '0'})
+        result = {'returncode': done.returncode}
+    except subprocess.TimeoutExpired:
+        result = {'returncode': 124, 'timed_out': True}
+for key in ('stdout', 'stderr'):
+    data = pathlib.Path('/tmp/'+key).read_bytes()
+    result[key] = data[:131072].decode('utf8', errors='replace')
+    result[key+'_truncated'] = len(data) > 131072
+result['seconds'] = time.monotonic()-start
+print(json.dumps(result))
+"""
+
+
+class PlanningUnavailable(RuntimeError):
+    """An installation problem, not a proposal that the model can correct."""
+
+
+def planning_environment():
+    """Resolve an installed local image once, before spending any planning budget."""
+    config = configuration()
+    if config["ready"]:
+        try:
+            prefix = _prefix(config)
+            _verify_engine(tuple(prefix), config["image"], int(time.monotonic() / 30))
+        except ValueError as error:
+            # Business scripts still require the configured engine. Planning may use a local Docker image.
+            if not shutil.which("docker"):
+                raise PlanningUnavailable("请启动已配置的 Podman 并检查隔离运行环境。") from error
+        else:
+            return {"engine": prefix, "image": config["image"], "podman": True}
+    executable = shutil.which("docker")
+    if not executable:
+        raise PlanningUnavailable("生成流程需要本机 Docker 或已配置的 Podman。请先启动容器服务。")
+    # Never follow a remote Docker context. Refuse missing images instead of pulling at runtime.
+    endpoint = (
+        "npipe:////./pipe/dockerDesktopLinuxEngine" if os.name == "nt" else "unix:///var/run/docker.sock"
+    )
+    if (
+        os.name != "nt"
+        and (runtime := os.getenv("XDG_RUNTIME_DIR"))
+        and (Path(runtime) / "docker.sock").is_socket()
+    ):
+        endpoint = "unix://" + runtime + "/docker.sock"
+    prefix = [executable, "--host", endpoint]
+    requested = os.getenv("HANGZHI_PLANNING_IMAGE", "").strip()
+    images = [requested] if requested else ["mirror.gcr.io/library/python:3.12-slim", "python:3.12-slim"]
+    for image in images:
+        if not re.fullmatch(r"[A-Za-z0-9][a-zA-Z0-9_.@/:-]{0,255}", image):
+            raise PlanningUnavailable("请在 HANGZHI_PLANNING_IMAGE 中指定本机的 Python 镜像。")
+        try:
+            result = subprocess.run(
+                [*prefix, "image", "inspect", image],
+                timeout=8,
+                check=False,
+                capture_output=True,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            if result.returncode:
+                if b"no such" in result.stderr.lower():
+                    continue
+                raise PlanningUnavailable(
+                    "无法访问本机容器服务。请先启动 Docker（Linux 容器）或配置 Podman，再重试。"
+                )
+            info = json.loads(result.stdout)[0]
+            if (
+                info.get("Os") == "linux"
+                and not info["Config"].get("Volumes")
+                and re.fullmatch(r"sha256:[0-9a-f]{64}", info["Id"])
+            ):
+                return {"engine": prefix, "image": info["Id"], "podman": False}
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError, IndexError) as error:
+            raise PlanningUnavailable("请检查本机 Docker 状态和 Python 镜像，再重试。") from error
+    raise PlanningUnavailable("未找到可用的 Python 镜像。请先将 python:3.12-slim 导入本机 Docker，再重试。")
+
+
+def run_planning_program(code, payload, environment):
+    """Run only construction code in an ephemeral, unprivileged container without host mounts."""
+    validate_code(code)
+    packet = json.dumps({"code": code, "payload": payload}, ensure_ascii=False, allow_nan=False).encode()
+    if len(packet) > MAX_WIRE_BYTES:
+        raise ValueError("sandbox_input_limit")
+    name = "hangzhi-plan-" + uuid.uuid4().hex
+    prefix = environment["engine"]
+    options = (
+        ["--http-proxy=false", "--read-only-tmpfs=false", "--timeout=90"] if environment["podman"] else []
+    )
+    command = _engine(
+        prefix,
+        [
+            "run",
+            "--rm",
+            "-i",
+            "--name",
+            name,
+            "--pull=never",
+            "--network=none",
+            "--read-only",
+            "--memory=256m",
+            "--memory-swap=256m",
+            "--cpus=1",
+            "--pids-limit=32",
+            "--cap-drop=ALL",
+            "--security-opt=no-new-privileges",
+            "--ulimit=nofile=64:64",
+            "--ulimit=core=0:0",
+            "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777",
+            "--tmpfs=/input:rw,noexec,nosuid,nodev,size=16m,mode=1777",
+            "--user=65534:65534",
+            "--workdir=/tmp",
+            "--log-driver=none",
+            *options,
+            "--entrypoint=python",
+            environment["image"],
+            "-I",
+            "-B",
+            "-u",
+            "-c",
+            PLANNING_WRAPPER,
+        ],
+    )
+    started = time.monotonic()
+    try:
+        result = subprocess.run(
+            command,
+            input=packet,
+            check=False,
+            capture_output=True,
+            timeout=110,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        if result.returncode:
+            raise PlanningUnavailable("未能创建隔离容器。请检查本机容器服务和镜像，再重试。")
+        receipt = json.loads(result.stdout)
+    except subprocess.TimeoutExpired as error:
+        try:
+            subprocess.run(
+                _engine(prefix, ["rm", "-f", name]),
+                check=False,
+                capture_output=True,
+                timeout=20,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        except (OSError, subprocess.SubprocessError):
+            pass
+        raise PlanningUnavailable("隔离容器没有按时返回。请检查本机容器状态后重试。") from error
+    except (OSError, ValueError) as error:
+        raise PlanningUnavailable("隔离环境没有返回有效的计算记录。请检查本机容器状态后重试。") from error
+    return {
+        **receipt,
+        "wall_seconds": time.monotonic() - started,
+        "isolation": {"host_mounts": [], "network": "none", "input": "public planning JSON only"},
+    }

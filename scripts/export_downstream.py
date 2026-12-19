@@ -165,7 +165,8 @@ def common_routes():
         GRAPH,
         (
             "管理员或操作员生成可编辑草稿。默认按技能名和关键词本地匹配。"
-            "显式传 public_egress_authorized=true 时复用任务模型规划，可能计费，失败返回错误。"
+            "传 public_egress_authorized=true 时由模型设计，在本机隔离容器内生成并检查流程。默认最多请求一次，"
+            "一次生成时提供可选技能。将 max_planning_requests 设为 2 至 8 时可按需查看技能详情、咨询和修订，须在总次数内确认方案。整次草稿限 1 元，失败返回错误。"
             "两种方式都只返回图，不建任务、不执行、不发布。"
         ),
     )
@@ -353,7 +354,7 @@ def build():
         lines.append(f"完整请求　`{verb} /v1{example}`")
         lines.append(checked(req, data) if req else "无请求体。查询参数放在 URL 中，中文按 UTF-8 编码。")
         if path == "/workflows/draft":
-            authorized = {**data, "public_egress_authorized": True}
+            authorized = {**data, "public_egress_authorized": True, "max_planning_requests": 1}
             lines.extend(["授权模型规划时的完整请求", checked(req, authorized)])
             request = action["requestBody"]["content"]["application/json"]
             request["examples"] = {

@@ -97,6 +97,15 @@ export const reasonNames: Record<string, string> = {
   model_output_truncated: "模型输出被截断，请缩小任务范围",
   ledger_unavailable: "费用记录暂时无法读取，请检查存储位置和权限后重试",
   no_compatible_agent: "没有匹配且已授权的智能体",
+  planning_sandbox_unavailable:
+    "生成流程的隔离环境不可用。请在运行平台的电脑上启动 Docker 或 Podman，确认已安装 Python 镜像后重试。",
+  planning_context_changed: "生成流程时资料或可用能力发生了变化，请重新生成。",
+  planning_token_limit: "规划内容过长，请精简目标或分批处理资料。",
+  planning_timeout: "生成流程超时，请检查模型服务后重试。",
+  plan_capability_unavailable:
+    "尚未生成可执行的流程。请查看流程检查记录，简化目标或补充所需能力后重试。",
+  invalid_draft_plan: "草稿生成未通过检查，请补充处理顺序或允许更多规划次数。",
+  workflow_reuse_stale: "已发布流程或评测资料已更新，请重新生成流程。",
   capability_version_changed: "原任务使用的工具版本已不可用，请重新选择工具",
   mcp_unavailable: "MCP 服务未完成调用",
   tool_input_invalid: "工具参数或资料格式不符合要求",
@@ -238,7 +247,7 @@ export function graphLayout(
     lanes.set(column, row + 1);
     const centered = row + (widest - (counts.get(column) || 1)) / 2;
     const position = vertical
-      ? { x: centered * 324, y: column * 196 }
+      ? { x: centered * 152, y: column * 121 }
       : { x: column * 330, y: centered * 212 };
     return { ...n, graphId: id, position };
   });

@@ -1,61 +1,186 @@
 import Graph from "./Graph";
 import { textValue } from "./taskCases";
 
+type Step = {
+  id: string;
+  label?: string;
+  name?: string;
+  depends_on?: string[];
+  success_criteria?: string[] | string;
+  tool_ids?: string[];
+  skill_ids?: string[];
+  role?: string;
+  agent_name?: string;
+  goal?: string;
+};
+
 const validationLabels: Record<string, string> = {
   unknown_tool: "工具不在可用目录中",
   unknown_skill: "技能不在可用目录中",
   skill_dependency_unavailable: "技能所需工具不可用",
-  tool_limit_exceeded: "步骤授权工具数量超出上限",
-  unavailable_reusable_agent: "拟复用智能体不可用",
-  reuse_binding_mismatch: "拟复用智能体与所需工具或技能不匹配",
+  tool_limit_exceeded: "这一步选择的工具过多",
+  unavailable_reusable_agent: "原智能体已不可用",
+  reuse_binding_mismatch: "选定的智能体没有相应的工具或技能",
   repair_no_change: "未针对审核问题调整原流程",
-  invalid_plan_contract: "规划响应不符合执行合同",
+  invalid_plan_contract: "有步骤缺少必要说明，或说明过长",
+  construction_rejected: "模型没有生成完整、可读取的流程",
+  DEPENDENCIES_SHAPE: "没有列清楚这一步要等哪些步骤完成",
+  DEPENDENCY_REFERENCE: "这一步引用了不存在的前置步骤",
+  CYCLE: "几个步骤在互相等待，无法开始",
+  INPUT_SHAPE: "步骤需要的资料或上一步结果没有说明完整",
+  INPUT_ALIAS: "同一步的输入重名或缺少名称",
+  PUBLIC_REFERENCE: "所需资料不在本任务的可用范围内",
+  NODE_REFERENCE: "找不到提供输入的步骤",
+  NODE_FIELD: "步骤缺少名称、处理方法或能力说明",
+  OUTPUTS_SHAPE: "没有说明这一步要交出什么结果",
+  OUTPUT_REFERENCE: "前面的步骤无法提供这里需要的结果",
+  DELIVERY_REFERENCE: "最终交付内容没有对应到具体步骤的结果",
+  DELIVERY_COVERAGE: "任务要求的部分成果还没有安排交付",
+  NODES_REQUIRED: "流程中没有可执行的步骤",
+  UNKNOWN_CAPABILITY: "步骤需要的能力不在可用目录内",
+  AGENT_SELECTION_MISMATCH: "选定的智能体与可用能力不符",
+  incomplete_delivery: "部分步骤的结果没有汇入最终交付",
+  plan_request_limit: "剩余的模型调用次数不足以执行全部步骤和审核",
 };
 
 function validationLabel(error: Record<string, any>) {
   const step = Number.isInteger(error.step) ? `步骤 ${error.step}：` : "";
   const label =
     validationLabels[error.code] ||
-    `规划校验未通过（${error.code || "未提供代码"}）`;
-  const identifiers = [error.skill_id, error.id].filter(Boolean);
-  return `${step}${label}${identifiers.length ? ` · ${identifiers.join(" / ")}` : ""}`;
+    "这一步没有通过流程检查，请核对处理方法和必要资料";
+  const identifiers = [error.skill_id, error.id].filter(
+    (v) => typeof v === "string",
+  );
+  return `${step}${label}${identifiers.length ? " · " + identifiers.join(" / ") : ""}`;
 }
 
 function normalizationLabel(change: Record<string, any>) {
   const step = Number.isInteger(change.step) ? `步骤 ${change.step}：` : "";
   if (change.action === "canonical_tool_id")
-    return `${step}工具标识规范化：${change.from} → ${change.to}`;
+    return `${step}匹配工具名称 ${change.from} → ${change.to}`;
   if (change.action === "skill_dependency_added")
     return `${step}补齐技能 ${change.skill_id} 所需工具 ${change.tool_id}`;
-  return `${step}规划调整（${change.action || "未提供类型"}）`;
+  return `${step}调整了所需工具`;
+}
+
+function title(step: Step) {
+  return step.label || step.name || step.id;
+}
+
+function PlanSteps({
+  plan,
+  capabilities,
+  executable,
+}: {
+  plan: Record<string, any>;
+  executable: boolean;
+  capabilities: Map<string, string>;
+}) {
+  const steps: Step[] = plan.steps || [];
+  if (!steps.length) return null;
+  const labels = new Map(steps.map((step) => [step.id, title(step)]));
+  const roots = steps.filter((step) => !step.depends_on?.length);
+  const graphNodes: { id: string; outputs: Record<string, string> }[] =
+    plan.graph?.nodes || [];
+  const outputs = new Map(
+    graphNodes.map((n) => [n.id, Object.values(n.outputs || {}).join("、")]),
+  );
+  return (
+    <>
+      {executable ? (
+        <>
+          {roots.length > 1 && plan.computation && (
+            <p>最先的 {roots.length} 项工作可以同时开始。</p>
+          )}
+          <Graph
+            nodes={steps.map((step, i) => ({
+              id: step.id || "step-" + (i + 1),
+              label: title(step),
+              depends_on: step.depends_on || [],
+              description:
+                outputs.get(step.id) ||
+                step.goal ||
+                textValue(step.success_criteria),
+              role: step.agent_name || step.role,
+              delivery: step.id === plan.delivery_node,
+            }))}
+          />
+        </>
+      ) : (
+        <strong>未执行的拟定步骤</strong>
+      )}
+      <ol>
+        {steps.map((step, i) => (
+          <li key={step.id || i}>
+            <strong>{title(step)}</strong>
+            {step.id && step.id === plan.delivery_node && (
+              <span className="taskcase-delivery">最终交付</span>
+            )}
+            {!!step.depends_on?.length && (
+              <p>
+                等
+                {step.depends_on
+                  .map((k) => "「" + (labels.get(k) || k) + "」")
+                  .join("、")}
+                完成后开始。
+              </p>
+            )}
+            {outputs.get(step.id) && <p>产出　{outputs.get(step.id)}</p>}
+            {step.success_criteria && (
+              <p>检查　{textValue(step.success_criteria)}</p>
+            )}
+            {(!!step.tool_ids?.length || !!step.skill_ids?.length) && (
+              <details className="taskcase-step-tools">
+                <summary>查看所选工具和技能</summary>
+                {!!step.tool_ids?.length && (
+                  <small>
+                    {executable ? "可用工具" : "计划工具"}：
+                    {step.tool_ids
+                      .map((key) => capabilities.get(key) || key)
+                      .join("、")}
+                  </small>
+                )}
+                {!!step.skill_ids?.length && (
+                  <small>
+                    技能：
+                    {step.skill_ids
+                      .map((key) => capabilities.get(key) || key)
+                      .join("、")}
+                  </small>
+                )}
+              </details>
+            )}
+          </li>
+        ))}
+      </ol>
+    </>
+  );
 }
 
 export default function ExecutionPlanHistory({
   plans,
+  capabilities,
 }: {
   plans: Record<string, any>[];
+  capabilities: Map<string, string>;
 }) {
   if (!plans.length) return null;
   return (
     <div className="taskcase-execution-section">
-      <h3>执行计划与规划校验</h3>
-      <p className="taskcase-muted">
-        冻结表示计划可用于执行；实际执行情况以下方智能体和工具调用记录为准。
-      </p>
+      <h3>任务流程</h3>
       {plans.map((plan, index) => {
         const rejected = plan.status === "rejected";
         const requiresData = plan.status === "requires_data";
         const executable = plan.status === "frozen";
-        const statusLabel = rejected
-          ? "已拒绝 · 未执行"
+        const proof = plan.computation;
+        const status = rejected
+          ? "检查未通过 · 未执行"
           : requiresData
             ? "需补充资料 · 未执行"
             : executable
-              ? "已冻结 · 可执行"
-              : "历史计划 · 状态未单列";
-        const corrections: string[] = Array.isArray(plan.rejected_attempts)
-          ? plan.rejected_attempts
-          : [];
+              ? "已通过检查"
+              : "历史记录";
+        const corrections: string[] = plan.rejected_attempts || [];
         return (
           <details
             className={`taskcase-plan${rejected ? " is-rejected" : ""}`}
@@ -63,23 +188,43 @@ export default function ExecutionPlanHistory({
             open={index === plans.length - 1}
           >
             <summary>
-              计划 v{plan.version || index + 1} · {statusLabel}
-              {plan.attempt ? ` · 第 ${plan.attempt} 次规划尝试` : ""}
+              流程 v{plan.version || index + 1} · {status}
             </summary>
-            {plan.reason && <p>{plan.reason}</p>}
-            {rejected && (
-              <p className="taskcase-notice">
-                该计划未通过执行前校验，其中的步骤没有据此执行。后续纠正单独保留，原拒绝记录不会覆盖。
+            {typeof plan.reason === "string" && !rejected && (
+              <p>
+                {plan.reason.replace(
+                  /[A-Za-z][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+)*/g,
+                  (key) =>
+                    key === "model.reason"
+                      ? "模型推理"
+                      : capabilities.get(key) || key,
+                )}
               </p>
             )}
             {requiresData && (
-              <p className="taskcase-notice">
-                规划识别出资料缺口；这些步骤尚未进入执行。
+              <p className="taskcase-notice">资料不足，补齐后会重新规划。</p>
+            )}
+            {proof && (
+              <p className="taskcase-muted">
+                本轮规划请求模型 {proof.calls} 次，计算流程 {proof.runs}{" "}
+                次，采用第 {proof.run} 次计算的方案。
+              </p>
+            )}
+            {(proof?.source_reads > 0 || proof?.advice_received > 0) && (
+              <p className="taskcase-muted">
+                {[
+                  proof.source_reads > 0 && `读取资料 ${proof.source_reads} 次`,
+                  proof.advice_received > 0 &&
+                    `获得助手建议 ${proof.advice_received} 次`,
+                ]
+                  .filter(Boolean)
+                  .join("，")}
+                。
               </p>
             )}
             {!!plan.validation_errors?.length && (
               <div className="taskcase-plan-validation">
-                <strong>拒绝原因</strong>
+                <strong>未通过的原因</strong>
                 <ul>
                   {plan.validation_errors.map(
                     (error: Record<string, any>, i: number) => (
@@ -91,21 +236,21 @@ export default function ExecutionPlanHistory({
             )}
             {!!corrections.length && (
               <p className="taskcase-plan-correction">
-                已针对{" "}
+                已修正
                 {corrections
                   .map((id) => {
-                    const original = plans.find((item) => item.id === id);
-                    return original
-                      ? `计划 v${original.version || plans.indexOf(original) + 1}`
-                      : "先前计划";
+                    const idx = plans.findIndex((item) => item.id === id);
+                    return idx === -1
+                      ? "之前流程"
+                      : `流程 v${plans[idx].version || idx + 1}`;
                   })
                   .join("、")}{" "}
-                的拒绝原因重新规划并通过校验。
+                {"中的问题，重新检查通过。"}
               </p>
             )}
             {!!plan.normalizations?.length && (
-              <div className="taskcase-plan-validation">
-                <strong>执行前规范化与依赖补齐</strong>
+              <details className="taskcase-plan-validation">
+                <summary>系统自动匹配的工具</summary>
                 <ul>
                   {plan.normalizations.map(
                     (change: Record<string, any>, i: number) => (
@@ -113,53 +258,14 @@ export default function ExecutionPlanHistory({
                     ),
                   )}
                 </ul>
-                <small>
-                  以上是目录内标识规范化或技能依赖补齐，工具是否被调用仍以实际记录为准。
-                </small>
-              </div>
+                <small>实际使用情况见工具调用记录。</small>
+              </details>
             )}
-            {!!plan.steps?.length && (
-              <>
-                <p>
-                  <strong>
-                    {rejected || requiresData ? "未执行的拟定步骤" : "计划步骤"}
-                  </strong>
-                </p>
-                {executable && (
-                  <Graph
-                    nodes={plan.steps.map(
-                      (step: Record<string, any>, i: number) => ({
-                        id: step.id || "step-" + (i + 1),
-                        label: step.label || step.name || step.id,
-                        depends_on: step.depends_on || [],
-                        description:
-                          step.goal || textValue(step.success_criteria),
-                        role: step.agent_name || step.role,
-                      }),
-                    )}
-                  />
-                )}
-                <ol>
-                  {plan.steps.map((step: Record<string, any>, i: number) => (
-                    <li key={step.id || i}>
-                      <strong>{step.label || step.name || step.id}</strong>
-                      {step.success_criteria && (
-                        <p>{textValue(step.success_criteria)}</p>
-                      )}
-                      {!!step.tool_ids?.length && (
-                        <small>
-                          {executable ? "授权工具" : "计划工具"}：
-                          {step.tool_ids.join("、")}
-                        </small>
-                      )}
-                      {!!step.skill_ids?.length && (
-                        <small>技能：{step.skill_ids.join("、")}</small>
-                      )}
-                    </li>
-                  ))}
-                </ol>
-              </>
-            )}
+            <PlanSteps
+              plan={plan}
+              capabilities={capabilities}
+              executable={executable}
+            />
           </details>
         );
       })}

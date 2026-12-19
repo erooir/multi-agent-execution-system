@@ -112,8 +112,11 @@ async def test_requirement_contract_correction_is_bounded_audited_and_shares_bud
         final_plan = next(plan for plan in detail["plans"] if plan["status"] == "frozen")
         assert final_plan["rejected_attempts"] == [rejected[0]["id"]]
         assert final_plan["request_id"] == calls[1]["request_id"]
-        node = db.list("nodes", p["id"], task_id=finished["id"])[0]
-        assert node["output"]["rejected_attempts"] == final_plan["rejected_attempts"]
+        assert not db.list("nodes", p["id"], task_id=finished["id"])
+        for table in ("agents", "workflows", "agent_versions", "workflow_versions"):
+            assert not db.list(table, p["id"], task_case_id=case["id"])
+        assert "planning_checkpoint" not in finished
+        assert not detail["trace"]["agents"]
         assert detail["requirements"][0]["formats"] == ["JSON", "CSV"]
     else:
         assert finished["status"] == detail["status"] == "failed"

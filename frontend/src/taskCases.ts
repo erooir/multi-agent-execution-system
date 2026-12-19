@@ -41,6 +41,7 @@ export type TaskCase = {
   available_assets?: TaskAsset[];
   input_refs?: string[];
   can_add_materials?: boolean;
+  can_retry?: boolean;
   profiles?: {
     asset_id: string;
     name: string;
@@ -59,6 +60,13 @@ export type TaskCase = {
     task_id?: string;
   } | null;
   plans?: Record<string, any>[];
+  planning?: {
+    calls: number;
+    runs: number;
+    correcting: boolean;
+    reviewing?: boolean;
+    consulting?: boolean;
+  };
   runs?: Record<string, any>[];
   task_id?: string | null;
   result?: {

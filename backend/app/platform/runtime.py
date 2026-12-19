@@ -490,13 +490,14 @@ def _execution_issues(execution: Execution) -> list[dict]:
 
 async def _model(
     execution: Execution,
-    prompt: str,
+    prompt: str | list[dict[str, str]],
     *,
     system: str,
     purpose: str,
     output_schema=None,
     images=None,
     max_tokens=None,
+    defer_ack=False,
 ) -> dict:
     execution.check()
     if execution.edition_model_context is not None:
@@ -539,9 +540,10 @@ async def _model(
             **({"max_tokens": max_tokens} if max_tokens is not None else {}),
         )
     execution.check()
-    execution.update(
-        "model.completed", {"purpose": purpose, "request_id": result.get("request_id")}, in_flight=None
-    )
+    if not defer_ack:
+        execution.update(
+            "model.completed", {"purpose": purpose, "request_id": result.get("request_id")}, in_flight=None
+        )
     return result
 
 
@@ -1256,10 +1258,6 @@ async def _run_atomic(
             )
         elif task_type == "image_understand":
             output = await _cloud_image(execution, agent, previous, revision)
-        elif execution.task.get("task_case_phase") == "requirements":
-            from .task_requirements import analyze
-
-            output = await analyze(execution)
         elif agent.get("execution_strategy") == "tool_agent":
             output = await _cloud_tool_agent(execution, agent, previous, revision, permissions, instance_id)
         else:
@@ -1856,14 +1854,13 @@ async def _preflight(step_input: StepInput) -> StepOutput:
         ):
             asset["content"] = _read_content(asset)
     execution.update("task.planning", status="planning", attempt=execution.task.get("attempt", 0) + 1)
-    if (
-        execution.request["task_type"] == "autonomous_analysis"
-        and execution.task.get("task_case_phase") != "requirements"
-    ):
+    if execution.task.get("task_case_phase") == "requirements":
+        return StepOutput(content={"task_id": execution.task["id"], "validated": True})
+    if execution.request["task_type"] == "autonomous_analysis":
         from .task_case_runtime import plan_execution
 
         await plan_execution(execution, revision=execution.task.get("revision", 0))
-    _graph(execution)
+    nodes = _graph(execution)
     # Recovery of pure local nodes is safe. Previously running instances stay in history.
     with execution.repository.transaction() as tx:
         task = tx.fenced(execution.task["id"], execution.worker_id, execution.token)
@@ -1874,14 +1871,22 @@ async def _preflight(step_input: StepInput) -> StepOutput:
         ):
             instance.update(status="abandoned", released_at=now(), reason_code="lease_recovered")
             tx.put("instances", instance)
-        tx.event(execution.task["id"], "plan.validated", {"node_count": len(_graph(execution))})
+        tx.event(execution.task["id"], "plan.validated", {"node_count": len(nodes)})
     return StepOutput(content={"task_id": execution.task["id"], "validated": True})
 
 
 async def _execute(step_input: StepInput) -> StepOutput:
     execution = context()
     execution.update("task.running", status="running")
-    await _execute_with_recovery(execution)
+    if execution.task.get("task_case_phase") == "requirements":
+        from .task_requirements import analyze
+
+        # A task claimed during an upgrade may already have the old analysis output.
+        prior = execution.repository.get("nodes", f"{execution.task['id']}:0:process")
+        output = prior.get("output") if prior and prior.get("status") == "succeeded" else None
+        execution.outputs = [output or await analyze(execution)]
+    else:
+        await _execute_with_recovery(execution)
     return StepOutput(content={"task_id": execution.task["id"], "completed_nodes": len(execution.outputs)})
 
 
@@ -2419,6 +2424,7 @@ def _finish(execution: Execution, status: str, reason_code: str | None = None, m
                 error=reason_code,
             )
             tx.put("nodes", node)
+        task.pop("planning_checkpoint", None)
         task.update(
             status=status,
             reason_code=reason_code,

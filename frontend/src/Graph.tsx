@@ -52,16 +52,17 @@ export function FitCanvas({
     if (!nodes.length) return false;
     const bounds = getNodesBounds(nodes);
     if (!bounds.width || !bounds.height) return false;
-    return setViewport(
-      getViewportForBounds(
-        bounds,
-        element.clientWidth,
-        element.clientHeight,
-        0.04,
-        1.12,
-        0.12,
-      ),
+    const margin =
+      nodes[0]?.data.vertical && element.clientHeight > 240 ? 36 : 0;
+    const viewport = getViewportForBounds(
+      bounds,
+      element.clientWidth,
+      element.clientHeight - margin * 2,
+      0.04,
+      1.12,
+      0.12,
     );
+    return setViewport({ ...viewport, y: viewport.y + margin });
   }, [element, getNodes, getNodesBounds, setViewport]);
   useEffect(() => {
     if (!element || !dimensions || dimensions.includes("?")) return;
@@ -98,22 +99,41 @@ export function FitCanvas({
 }
 
 function AgentNode({ data }: any) {
+  const step = data.delivery ? "最终交付" : "步骤 " + data.sequence;
+  const label = data.label || data.name || step;
+  const reference = data.node_id || data.id;
+  if (data.vertical) {
+    return (
+      <div
+        className="agent-node is-compact"
+        title={[label, data.description, reference].filter(Boolean).join("\n")}
+      >
+        <Handle type="target" position={Position.Top} />
+        <small>
+          {step}
+          {data.reusedFromAttempt
+            ? ` · 复用第 ${data.reusedFromAttempt} 轮`
+            : ""}
+        </small>
+        <strong>{label}</strong>
+        {data.status && <Badge status={data.status} />}
+        <Handle type="source" position={Position.Bottom} />
+      </div>
+    );
+  }
   return (
     <div className="agent-node">
-      <Handle
-        type="target"
-        position={data.vertical ? Position.Top : Position.Left}
-      />
+      <Handle type="target" position={Position.Left} />
       <div className="node-head">
         <span className="node-icon">
           <Bot size={20} />
         </span>
         <div>
           <small>{data.agentName || data.role || "任务步骤"}</small>
-          <strong title={data.label}>{data.label}</strong>
+          <strong title={label}>{label}</strong>
         </div>
       </div>
-      <p>
+      <p title={data.description || data.goal}>
         {data.description ||
           (data.agent_id
             ? `版本 ${data.agent_version || "发布时冻结"}`
@@ -129,17 +149,14 @@ function AgentNode({ data }: any) {
               : "起点"}
           </span>
         )}
-        <span>
+        <span title={reference}>
           {data.reusedFromAttempt
             ? `复用第 ${data.reusedFromAttempt} 轮 · `
             : ""}
-          {data.node_id || data.id}
+          {step}
         </span>
       </div>
-      <Handle
-        type="source"
-        position={data.vertical ? Position.Bottom : Position.Right}
-      />
+      <Handle type="source" position={Position.Right} />
     </div>
   );
 }
@@ -171,13 +188,14 @@ export default function Graph({
     const layout = graphLayout(nodes, vertical),
       ids = new Set(layout.map((n) => n.graphId));
     return {
-      nodes: layout.map((n) => ({
+      nodes: layout.map((n, index) => ({
         id: n.graphId,
         type: "agent",
         position: n.position,
         data: {
           ...n,
           vertical,
+          sequence: index + 1,
           agentName: agents.find((a) => a.id === n.agent_id)?.name,
         },
       })),

@@ -585,6 +585,22 @@
               "type": "string",
               "title": "Case Id"
             }
+          },
+          {
+            "name": "retry_of",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Retry Of"
+            }
           }
         ],
         "responses": {
@@ -6781,8 +6797,16 @@
           "public_egress_authorized": {
             "type": "boolean",
             "title": "Public Egress Authorized",
-            "description": "true 授权将公开描述和可用技能信息交给模型规划一次，省略或 false 按本地规则生成",
+            "description": "true 允许模型根据公开描述和可用技能在隔离环境中生成流程，省略或 false 时只生成本地骨架",
             "default": false
+          },
+          "max_planning_requests": {
+            "type": "integer",
+            "maximum": 8.0,
+            "minimum": 1.0,
+            "title": "Max Planning Requests",
+            "description": "模型请求总上限。默认 1 次直接生成，2 至 8 次可按需查阅技能、咨询和修订，须在上限内确认。整次草稿限 1 元",
+            "default": 1
           }
         },
         "additionalProperties": false,

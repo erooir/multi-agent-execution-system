@@ -2,6 +2,14 @@
 
 新版保留原有 18 项工具，增加 12 项可复用工具，文档技能包由 2 个扩展为 12 个。目录数量不等于任务实际调用次数。每次调用仍由 ToolSession 核验版本、授权和资料状态，保存实际工具轨迹。
 
+## 流程生成环境
+
+自主任务生成新流程和下游授权模型草稿共用这个环境。API 和 Worker 所在机器都要有可用环境。平台优先使用下面已配置并通过验证的 Podman。否则自动检查本机 Docker 的 Linux 容器服务。Windows 使用 Docker Desktop 的本机命名管道，Linux 使用本机 Docker 套接字。运行时不连接远程 Docker，也不下载镜像。
+
+在可信的联网准备机获取并核对 `python:3.12-slim`。离线移交可以用 `docker save -o planning-python.tar python:3.12-slim` 导出，接收方核对后执行 `docker load -i planning-python.tar`。启动 Docker 后用 `docker image inspect python:3.12-slim` 确认镜像已存在。也可使用已安装的 `mirror.gcr.io/library/python:3.12-slim` 或通过服务端环境变量 `HANGZHI_PLANNING_IMAGE` 指定可信的本机 Linux Python 镜像。
+
+每次计算都在临时容器内进行，禁用网络，不挂载宿主文件、不传模型密钥。程序只能根据提供的规划输入生成流程。运行限制为 1 核、256 MB 内存和 32 个进程。未准备好时会提示启动服务或导入镜像。修复后可以重试。业务数据处理的 `script.execute` 仍须单独配置并授权。
+
 ## 新增工具
 
 | 工具 | 输入与边界 | 实际输出 |

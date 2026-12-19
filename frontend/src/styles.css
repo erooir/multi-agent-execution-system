@@ -1203,6 +1203,43 @@ details > summary {
   background: var(--surface2);
   box-shadow: 0 4px 14px #202b4712;
 }
+.agent-node.is-compact {
+  width: 134px;
+  min-height: 76px;
+  padding: 8px 10px;
+  display: grid;
+  gap: 3px;
+  align-content: center;
+}
+.agent-node.is-compact small {
+  color: var(--accent);
+  font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.agent-node.is-compact strong,
+.agent-node > p {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+.agent-node.is-compact strong {
+  text-wrap: balance;
+  font-size: 14px;
+}
+.agent-node.is-compact .badge {
+  width: fit-content;
+  max-width: 100%;
+  font-size: 12px;
+  line-height: 16px;
+  padding: 0 5px;
+  white-space: nowrap;
+}
 .node-head {
   display: flex;
   align-items: center;

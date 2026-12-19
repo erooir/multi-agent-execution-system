@@ -344,3 +344,117 @@ def test_dm8_seed_race_and_workspace_removal_do_not_duplicate_library(real_dm):
     library.initialize(real_dm)
     assert revisions() == assets
     assert [r["id"] for r in real_dm.list("projects")] == [q["id"]]
+
+
+async def test_dm8_reclaims_planning_session_without_reissuing_saved_model_calls(
+    real_dm, tmp_path, monkeypatch
+):
+    """Exercise the real DM CLOB, transaction and worker handoff with synthetic responses."""
+    import json
+
+    from backend.app import auth, model_gateway
+    from backend.app.platform import runtime, task_cases
+    from backend.tests import planning_fixtures as planning
+    from backend.tests.test_task_cases import no_data_analysis
+
+    repo = real_dm
+    library.initialize(repo)
+    actor = {"id": "dm_planner", "username": "dm_planner", "role": "admin", "enabled": True}
+    accounts = DMIdentityStore(repo.engine, tmp_path)
+    accounts.save("users", actor)
+    monkeypatch.setattr(auth, "store", accounts)
+    gateway = model_gateway.ModelGateway(model_gateway.BudgetLedger(tmp_path / "budget.sqlite3"))
+    monkeypatch.setattr(model_gateway, "model_gateway", gateway)
+    monkeypatch.setattr(runtime, "model_gateway", gateway)
+    monkeypatch.setenv("DEEPSEEK_API_KEY_ZX", "unused-synthetic")
+    monkeypatch.setenv("HANGZHI_MODEL_ROUTE", "deepseek")
+    monkeypatch.delenv("HANGZHI_OFFLINE", raising=False)
+    planning.sandbox(monkeypatch)
+    project = service.create_project({"name": "DM 规划交接"}, actor, repo)
+    issued = []
+
+    async def complete(prompt, *, purpose, **kwargs):
+        issued.append(purpose)
+        if purpose == "task_case_requirements":
+            response = no_data_analysis()
+        elif purpose == "task_case_planning":
+            response = planning.action(
+                {
+                    "rationale": "按要求写作",
+                    "steps": [
+                        {
+                            "label": "写邀请函",
+                            "instructions": "写一封邀请函",
+                            "success_criteria": ["写明活动内容"],
+                        }
+                    ],
+                    "notes": "合成资料" * 4200,
+                }
+            )
+        elif purpose == "task_case_capability_review":
+            response = {"tool": "submit", "arguments": {"expected_revision": 1}}
+        else:
+            assert purpose == "v2_independent_review"
+            response = {"verdict": "passed", "issues": [], "evidence_refs": [], "suggested_changes": []}
+        return {"text": json.dumps(response, ensure_ascii=False), "model": "synthetic", "request_id": purpose}
+
+    async def run_agent(*args, **kwargs):
+        issued.append("execution")
+        return {
+            "text": json.dumps(
+                {
+                    "text": "亲爱的同学们，欢迎参加读书会，一起朗读、交流读后感，分享自己最喜欢的故事！",
+                    "citations": [],
+                    "missing_information": [],
+                }
+            ),
+            "model": "synthetic",
+            "request_id": "execution",
+        }
+
+    monkeypatch.setattr(gateway, "complete", complete)
+    monkeypatch.setattr(gateway, "run_agent", run_agent)
+    form = task_cases.create(
+        {
+            "project_id": project["id"],
+            "goal": "写一封虚构的读书会邀请函",
+            "mode": "cloud",
+            "public_egress_authorized": True,
+            "idempotency_key": "dm-planning",
+            "scenario_id": "custom",
+        },
+        actor,
+        repo,
+    )
+    intake = await runtime.process_claim(repo, repo.claim("intake"), "intake")
+    assert intake["status"] == "succeeded"
+    original = runtime.Execution.update
+
+    def interrupt(self, kind, *args, **kwargs):
+        result = original(self, kind, *args, **kwargs)
+        if kind == "planning.computed":
+            raise LeaseLost("handoff")
+        return result
+
+    with monkeypatch.context() as m:
+        m.setattr(runtime.Execution, "update", interrupt)
+        saved = await runtime.process_claim(repo, repo.claim("planner"), "planner")
+    assert not saved["in_flight"] and len(json.dumps(saved["planning_checkpoint"])) > 65_536
+    assert "planning_checkpoint" not in service.safe_task(saved)
+    repo.put("tasks", {**saved, "lease_until": 0})
+    result = await runtime.process_claim(repo, repo.claim("replacement"), "replacement")
+    assert result["status"] == "succeeded", result.get("reason_code")
+    assert "planning_checkpoint" not in result
+    visible = task_cases.get(form["id"], actor, repo)
+    assert visible["plans"][-1]["computation"]["actions"] == ["compute_plan", "submit"]
+    assert issued == [
+        "task_case_requirements",
+        "task_case_planning",
+        "task_case_capability_review",
+        "execution",
+        "v2_independent_review",
+    ]
+    assert (
+        len(library.records(repo, "agents", actor)) == 39
+        and len(library.records(repo, "workflows", actor)) == 37
+    )

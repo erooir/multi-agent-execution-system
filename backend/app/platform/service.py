@@ -1192,7 +1192,10 @@ def create_task(body, user, repository=None, *, preflight=False, task_case_id=No
                 workflow = tx.get("workflow_versions", f"{definition['id']}:{definition['current_version']}")
             if definition.get("task_case_id") and definition["task_case_id"] != task_case_id:
                 fail("permission_denied", "任务级流程尚未通过跨任务复用评测", 403)
-        if not workflow:
+        if body["task_type"] == "autonomous_analysis" and not body.get("workflow_id"):
+            # Intake records the authorized inputs. No agent or graph exists until planning succeeds.
+            workflow, agents = {"nodes": []}, []
+        elif not workflow:
             # A shared custom definition must not replace another user's default by ID order.
             a = tx.get("agents", f"{library.LIBRARY_ID}-{body['task_type']}")
             if a and a.get("built_in") and compatible_agent(tx, a, body, inputs):
@@ -1433,7 +1436,16 @@ def safe_task(record):
     return {
         k: v
         for k, v in record.items()
-        if k not in ("snapshot", "request_hash", "in_flight", "tool_checkpoints", "authorization")
+        if k
+        not in (
+            "snapshot",
+            "request_hash",
+            "in_flight",
+            "tool_checkpoints",
+            "planning_checkpoint",
+            "submitted_snapshot",
+            "authorization",
+        )
     }
 
 
@@ -1460,7 +1472,7 @@ def redact_derived(record, blocked_sources):
     output["content_withheld"] = True
     output["withheld_reason"] = "source_revoked_expired_or_unavailable"
     output["unavailable_source_refs"] = list(blocked_sources)
-    for key in ("content", "output", "model_review", "quality_verdict", "samples"):
+    for key in ("content", "output", "model_review", "quality_verdict", "samples", "autonomous_plan"):
         if key in output:
             output[key] = None
     # Warnings and node errors may include provider-derived text; keep reason code.
@@ -1496,6 +1508,7 @@ def task_detail(task_id, user, repository=None):
         if result.get("result"):
             result["result"] = redact_derived(result["result"], blocked)
         result["quality_verdict"] = None
+        result.pop("autonomous_plan", None)
         result["repair_history"] = []
         result["tool_calls"] = [{**item, "summary": {}} for item in result.get("tool_calls", [])]
         result["content_withheld"] = True

@@ -16,6 +16,8 @@ Windows 依赖就绪后双击 `start-hangzhi.bat`，或在项目根目录执行�
 
 在线任务默认自动选择可用模型。只用 DeepSeek 时在服务端设置 `DEEPSEEK_API_KEY_ZX` 即可。若同时配置了自部署千问，自动模式优先使用可用的千问服务，故障时切到 DeepSeek。只允许内网处理的环境请指定 `-ModelRoute intranet`。本次只用 Flash 可指定 `-DeepSeek`。详见[模型运行说明](docs/MODEL_API.md)。
 
+使用自然语言生成新流程前，先启动本机 Docker 的 Linux 容器服务并备好 `python:3.12-slim` 镜像，或使用已配置的 Podman。详见[隔离环境准备](docs/SCRIPT_SANDBOX.md)。打开工作台、浏览资产和使用已有固定流程无需为规划启动容器。
+
 后续隔离部署执行 `./scripts/start.ps1 -SkipBuild -Offline`，也可由部署环境指定 `HANGZHI_OFFLINE=true`。切换时先停 API 和 Worker，再按目标策略启动。已在环境中设置离线时，可显式用 `-Offline:$false` 启动受控云模式。“设置”显示当前模型、选择原因和服务状态。
 
 用例审核未通过时，详情页的“流程调整记录”展示具体失败原因、采用的操作和复核结果。跨任务自动维护可在 Windows 启动时加 `-AutoImprove`；“评测与改进”显示在线 Worker 的实际开关。独立留出资料的重放达到晋升门槛后，后续任务才使用新版本。

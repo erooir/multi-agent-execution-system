@@ -5,6 +5,7 @@ import json
 import pytest
 
 from backend.app.platform import agent_candidates, runtime, service, task_cases
+from backend.tests import planning_fixtures as planning
 from backend.tests import test_v2_platform as fixtures
 from backend.tests.test_task_cases import (
     REQUESTER,
@@ -20,6 +21,8 @@ db = fixtures.db
 
 
 def gateway(monkeypatch, tool_ids=None, rejected_goals=()):
+    planning.sandbox(monkeypatch)
+
     async def complete(prompt, *, purpose, **kwargs):
         execution = runtime.context()
         if purpose == "task_case_requirements":
@@ -52,7 +55,7 @@ def gateway(monkeypatch, tool_ids=None, rejected_goals=()):
             0.01, "test-double-review", execution.task["id"], task_limit=execution.request["max_cost_cny"]
         )
         runtime.model_gateway.ledger.settle(charge, {"prompt_tokens": 100, "completion_tokens": 100})
-        return {"text": json.dumps(data), "model": "test-model", "request_id": charge}
+        return {"text": json.dumps(planning.reply(prompt, data)), "model": "test-model", "request_id": charge}
 
     async def run_agent(agent, prompt, bindings, **kwargs):
         execution = runtime.context()

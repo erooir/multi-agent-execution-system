@@ -61,6 +61,7 @@ async function install(
     ? initial({
         status: options.existingStatus,
         task_id: "prior-run",
+        can_retry: options.existingStatus !== "succeeded",
         missing: [],
         public_egress_authorized: true,
         requirements: [
@@ -276,6 +277,9 @@ async function install(
             issues: [],
           },
           trace: {
+            ...(options.rejectedPlan
+              ? { capability_names: { "stats.reconcile_total": "合计核对" } }
+              : {}),
             ...(options.script
               ? {
                   scripts: [
@@ -410,6 +414,23 @@ async function install(
               ...(options.rejectedPlan
                 ? {
                     rejected_attempts: ["rejected-plan"],
+                    computation: {
+                      calls: 6,
+                      runs: 2,
+                      source_reads: 1,
+                      advice_received: 1,
+                      run: 2,
+                      decision_trace: "DO_NOT_DISPLAY_TRACE",
+                    },
+                    delivery_node: "analyze",
+                    graph: {
+                      nodes: [
+                        {
+                          id: "analyze",
+                          outputs: { summary: "每月小计和年度合计" },
+                        },
+                      ],
+                    },
                     normalizations: [
                       {
                         step: 1,
@@ -429,8 +450,28 @@ async function install(
                 : {}),
               reason: "按任务资料生成",
               steps: [
+                ...(options.rejectedPlan
+                  ? [
+                      {
+                        id: "read_total",
+                        label: "读取年度合计",
+                        depends_on: [],
+                      },
+                      {
+                        id: "read_monthly",
+                        label: "读取每月小计",
+                        depends_on: [],
+                      },
+                      {
+                        id: "merge",
+                        label: "对照两份表格",
+                        depends_on: ["read_total", "read_monthly"],
+                      },
+                    ]
+                  : []),
                 {
                   id: "analyze",
+                  depends_on: options.rejectedPlan ? ["merge"] : [],
                   label: "逐月复算",
                   tool_ids: ["stats.reconcile_total"],
                   success_criteria: "月度合计与总数一致",
@@ -654,8 +695,8 @@ test("被拒绝的计划保持未执行，显示具体纠正和依赖补齐但�
   await page.getByText("规划、执行与审核记录", { exact: true }).click();
   const rejected = page
     .locator(".taskcase-plan")
-    .filter({ hasText: "计划 v1 · 已拒绝 · 未执行" });
-  await rejected.locator("summary").click();
+    .filter({ hasText: "流程 v1 · 检查未通过 · 未执行" });
+  await rejected.locator(":scope > summary").click();
   await expect(
     rejected.getByText("步骤 1：工具不在可用目录中 · invented.reader", {
       exact: true,
@@ -664,22 +705,39 @@ test("被拒绝的计划保持未执行，显示具体纠正和依赖补齐但�
   await expect(
     rejected.getByText("未执行的拟定步骤", { exact: true }),
   ).toBeVisible();
+  await rejected.getByText("查看所选工具和技能").click();
   await expect(
     rejected.getByText("计划工具：invented.reader", { exact: true }),
   ).toBeVisible();
   const frozen = page
     .locator(".taskcase-plan")
-    .filter({ hasText: "计划 v2 · 已冻结 · 可执行" });
+    .filter({ hasText: "流程 v2 · 已通过检查" });
   await expect(
-    frozen.getByText("已针对 计划 v1 的拒绝原因重新规划并通过校验。", {
+    frozen.getByText("已修正流程 v1 中的问题，重新检查通过。", {
       exact: true,
     }),
   ).toBeVisible();
   await expect(
     frozen.getByText(
-      "步骤 1：工具标识规范化：script_execute → script.execute",
-      { exact: true },
+      "本轮规划请求模型 6 次，计算流程 2 次，采用第 2 次计算的方案。",
     ),
+  ).toBeVisible();
+  await expect(frozen.locator(".taskcase-delivery")).toHaveText("最终交付");
+  await expect(frozen.getByText("最先的 2 项工作可以同时开始。")).toBeVisible();
+  await expect(
+    frozen.getByText(/读取资料 1 次，获得助手建议 1 次/),
+  ).toBeVisible();
+  await frozen.getByText("查看所选工具和技能").click();
+  await expect(
+    frozen.getByText("可用工具：合计核对", { exact: true }),
+  ).toBeVisible();
+  await expect(frozen.getByText(/产出\s+每月小计和年度合计/)).toBeVisible();
+  await expect(page.locator("body")).not.toContainText("DO_NOT_DISPLAY_TRACE");
+  await frozen.getByText("系统自动匹配的工具").click();
+  await expect(
+    frozen.getByText("步骤 1：匹配工具名称 script_execute → script.execute", {
+      exact: true,
+    }),
   ).toBeVisible();
   await expect(
     frozen.getByText(
@@ -699,6 +757,38 @@ test("被拒绝的计划保持未执行，显示具体纠正和依赖补齐但�
   await expect(page.locator("body")).not.toContainText(
     "FROZEN_RAW_MUST_NOT_RENDER",
   );
+  await page.setViewportSize({ width: 390, height: 844 });
+  const graph = frozen.locator(".react-flow");
+  await expect(graph.locator(".agent-node.is-compact")).toHaveCount(4);
+  await expect
+    .poll(() =>
+      graph.evaluate((root) => {
+        const canvas = root.getBoundingClientRect();
+        const boxes = Array.from(
+          root.querySelectorAll(".react-flow__node"),
+          (n) => n.getBoundingClientRect(),
+        );
+        const titles = Array.from(
+          root.querySelectorAll(".agent-node strong"),
+          (n) => n.getBoundingClientRect(),
+        );
+        return (
+          titles.length === 4 &&
+          titles.every((t) => t.height > 14) &&
+          boxes.every(
+            (b) =>
+              b.left > canvas.left &&
+              b.top > canvas.top &&
+              b.bottom < canvas.bottom &&
+              b.right < canvas.right,
+          )
+        );
+      }),
+    )
+    .toBe(true);
+  await expect(graph).not.toContainText("read_total");
+  await expect(graph).toContainText("最终交付");
+  await expect(page.locator("body")).not.toContainText("DO_NOT_DISPLAY_TRACE");
 });
 
 test("云任务不会将本地资料误当作已授权公开输入，移动端无横向溢出", async ({
@@ -732,7 +822,7 @@ for (const status of ["failed", "partial", "cancelled"] as const) {
       page.getByRole("heading", { name: "任务资料", exact: true }),
     ).toBeVisible();
     await expect(
-      page.getByText(/补充资料后，可以在本任务中继续/),
+      page.getByText(/重试会使用现有资料，沿用本任务的剩余额度/),
     ).toBeVisible();
     if (status === "partial")
       await expect(
@@ -740,6 +830,20 @@ for (const status of ["failed", "partial", "cancelled"] as const) {
       ).toBeVisible();
     await expect(page.getByRole("button", { name: "添加文件" })).toBeVisible();
     expect(contract.posted).toHaveLength(0);
+    const retry = page.getByRole("button", { name: "用现有资料重试" });
+    await expect(retry).toBeVisible();
+    if (status === "failed") {
+      const start = page.waitForRequest(
+        (req) =>
+          req.method() === "POST" &&
+          new URL(req.url()).pathname.endsWith("/start"),
+      );
+      await retry.click();
+      expect(new URL((await start).url()).searchParams.get("retry_of")).toBe(
+        "prior-run",
+      );
+      expect(contract.posted).toHaveLength(1);
+    }
     await expect(page.getByLabel("上传任务资料", { exact: true })).toHaveCount(
       0,
     );
@@ -754,7 +858,9 @@ test("成功任务保持冻结只读，不能从前端重新提交资料", async
   );
   await expect(page.locator("input[type=file]")).toHaveCount(0);
   await expect(
-    page.getByRole("button", { name: /继续此任务|沿用已提交资料继续/ }),
+    page.getByRole("button", {
+      name: /继续此任务|沿用已提交资料继续|用现有资料重试/,
+    }),
   ).toHaveCount(0);
   expect(contract.posted).toEqual([]);
 });

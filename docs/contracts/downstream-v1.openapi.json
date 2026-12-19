@@ -1260,7 +1260,8 @@
                   "value": {
                     "project_id": "demo-project",
                     "description": "核对原文证据并回答问题",
-                    "public_egress_authorized": true
+                    "public_egress_authorized": true,
+                    "max_planning_requests": 1
                   }
                 }
               }
@@ -1316,7 +1317,7 @@
             }
           }
         },
-        "description": "管理员或操作员生成可编辑草稿。默认按技能名和关键词本地匹配。显式传 public_egress_authorized=true 时复用任务模型规划，可能计费，失败返回错误。两种方式都只返回图，不建任务、不执行、不发布。"
+        "description": "管理员或操作员生成可编辑草稿。默认按技能名和关键词本地匹配。传 public_egress_authorized=true 时由模型设计，在本机隔离容器内生成并检查流程。默认最多请求一次，一次生成时提供可选技能。将 max_planning_requests 设为 2 至 8 时可按需查看技能详情、咨询和修订，须在总次数内确认方案。整次草稿限 1 元，失败返回错误。两种方式都只返回图，不建任务、不执行、不发布。"
       }
     },
     "/v1/workflows": {
@@ -2382,8 +2383,16 @@
           "public_egress_authorized": {
             "type": "boolean",
             "title": "Public Egress Authorized",
-            "description": "true 授权将公开描述和可用技能信息交给模型规划一次，省略或 false 按本地规则生成",
+            "description": "true 允许模型根据公开描述和可用技能在隔离环境中生成流程，省略或 false 时只生成本地骨架",
             "default": false
+          },
+          "max_planning_requests": {
+            "type": "integer",
+            "maximum": 8.0,
+            "minimum": 1.0,
+            "title": "Max Planning Requests",
+            "description": "模型请求总上限。默认 1 次直接生成，2 至 8 次可按需查阅技能、咨询和修订，须在上限内确认。整次草稿限 1 元",
+            "default": 1
           }
         },
         "additionalProperties": false,

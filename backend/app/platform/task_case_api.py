@@ -130,8 +130,8 @@ def authorize_cloud(case_id: str, user: dict = signed_in):
 
 
 @router.post("/{case_id}/start", status_code=202)
-def start(case_id: str, user: dict = signed_in):
-    return cases.start(case_id, user, repo)
+def start(case_id: str, user: dict = signed_in, retry_of: str | None = None):
+    return cases.start(case_id, user, repo, retry_of=retry_of)
 
 
 @router.post("/{case_id}/cancel")

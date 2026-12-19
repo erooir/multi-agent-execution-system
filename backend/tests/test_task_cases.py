@@ -11,6 +11,7 @@ from backend.app import auth
 from backend.app.platform import runtime, service, task_case_api, task_cases
 from backend.app.platform.contracts import AutonomousTextResult
 from backend.app.platform.task_case_contracts import InlineSubmissionInput
+from backend.tests import planning_fixtures as planning
 from backend.tests import test_v2_platform as fixtures
 from backend.tests.test_v2_api_review import application
 from backend.tests.test_v2_platform import ADMIN, asset, project
@@ -20,6 +21,7 @@ REQUESTER = {"id": "task_customer", "username": "task_customer", "role": "reques
 
 
 def setup(db, monkeypatch):
+    planning.sandbox(monkeypatch)
     p = project(db)
     db.put("projects", {**p, "members": [ADMIN["id"], REQUESTER["id"]]})
     with auth.store.transaction() as tx:
@@ -90,7 +92,7 @@ async def test_corrected_dag_runs_two_branches_together_and_saves_flow(db, monke
             if purpose == "task_case_planning":
                 dependencies["prepare"] = ["join"]
             else:
-                assert "dependency_cycle" in prompt
+                assert "CYCLE" in prompt[-1]["content"]
                 corrected.append(purpose)
             result = {
                 "rationale": "独立准备后汇总",
@@ -111,7 +113,11 @@ async def test_corrected_dag_runs_two_branches_together_and_saves_flow(db, monke
             }
         else:
             result = {"verdict": "passed", "issues": [], "evidence_refs": [], "suggested_changes": []}
-        return {"text": json.dumps(result, ensure_ascii=False), "model": "fixture", "request_id": purpose}
+        return {
+            "text": json.dumps(planning.reply(prompt, result), ensure_ascii=False),
+            "model": "fixture",
+            "request_id": purpose,
+        }
 
     async def run_agent(agent, prompt, bindings, **kwargs):
         name = agent["name"]
@@ -199,9 +205,20 @@ def test_empty_and_unrelated_data_does_not_satisfy_monthly_requirement(db, monke
     assert result["status"] == "awaiting_data" and result["missing"]
 
 
-@pytest.mark.parametrize("list_sources", [False, True])
+@pytest.mark.parametrize(
+    ("list_sources", "interrupt"),
+    [
+        (False, None),
+        (True, None),
+        (False, "task_case_requirements"),
+        (True, "task_case_planning"),
+        (False, "planning.computed"),
+        (True, "task_case_capability_review"),
+        (False, "planning.submitted"),
+    ],
+)
 async def test_no_data_task_real_worker_plans_and_reviews_with_bounded_gateway_mock(
-    db, monkeypatch, list_sources
+    db, monkeypatch, list_sources, interrupt
 ):
     p = setup(db, monkeypatch)
     first = create(db, p, goal="用一个生活例子解释递归与迭代的区别", public_egress_authorized=True)
@@ -228,7 +245,11 @@ async def test_no_data_task_real_worker_plans_and_reviews_with_bounded_gateway_m
             }
         else:
             result = {"verdict": "passed", "issues": [], "evidence_refs": [], "suggested_changes": []}
-        return {"text": json.dumps(result, ensure_ascii=False), "model": "test-model", "request_id": purpose}
+        return {
+            "text": json.dumps(planning.reply(prompt, result), ensure_ascii=False),
+            "model": "test-model",
+            "request_id": purpose,
+        }
 
     async def run_agent(agent, prompt, bindings, **kwargs):
         calls.append("execution")
@@ -256,18 +277,48 @@ async def test_no_data_task_real_worker_plans_and_reviews_with_bounded_gateway_m
     monkeypatch.setattr(runtime.model_gateway, "run_agent", run_agent)
     started = task_cases.start(first["id"], REQUESTER, db)
     assert started["status"] == "analyzing_requirements"
+    if interrupt:
+        original = runtime.Execution.update
+
+        def take_over(self, event_type, payload=None, **changes):
+            result = original(self, event_type, payload, **changes)
+            if event_type == interrupt or (
+                event_type == "model.completed" and payload.get("purpose") == interrupt
+            ):
+                raise runtime.LeaseLost("handoff")
+            return result
+
+        with monkeypatch.context() as m:
+            m.setattr(runtime.Execution, "update", take_over)
+            saved = await drain(db, "first-worker")
+        assert saved.get("planning_checkpoint") and not saved.get("in_flight")
+        assert "planning_checkpoint" not in service.safe_task(saved)
+        interim = task_cases.get(first["id"], REQUESTER, db)
+        assert "planning_checkpoint" not in str(interim) and "compute_runs" not in str(interim)
+        db.put("tasks", {**saved, "lease_until": 0})
     run = await drain(db, "autonomy-test")
     assert run["status"] == "succeeded", run.get("result")
     detail = task_cases.get(first["id"], REQUESTER, db)
     assert detail["result"]["answer"] and detail["review"]["passed"]
-    assert calls == ["task_case_requirements", "task_case_planning", "execution", "v2_independent_review"]
-    assert len(detail["plans"]) == 3 and len(detail["runs"]) == 2
+    assert calls == [
+        "task_case_requirements",
+        "task_case_planning",
+        "task_case_capability_review",
+        "execution",
+        "v2_independent_review",
+    ]
+    assert len(detail["plans"]) == 2 and len(detail["runs"]) == 2
+    assert detail["plans"][0]["phase"] == "requirements"
+    assert detail["plans"][1]["computation"]["run"] == 1
+    assert len(db.list("workflows", p["id"], task_case_id=first["id"])) == 1
+    assert len(db.list("agents", p["id"], task_case_id=first["id"])) == 1
     assert detail["trace"]["agents"][0]["scope"] == "task"
-    assert db.get("tasks", run["id"])["submitted_snapshot"]
+    assert "submitted_snapshot" not in run and "planning_checkpoint" not in run
     if list_sources:
         assert len(run["tool_calls"]) == 1
         assert run["tool_calls"][0]["status"] == "completed"
         assert run["tool_calls"][0]["argument_names"] == []
+        assert detail["trace"]["capability_names"]["data.list_sources"] != "data.list_sources"
     with pytest.raises(service.DomainError):
         service.create_task({**run["request"], "idempotency_key": "reuse-private-agent"}, ADMIN, db)
 
@@ -285,7 +336,7 @@ async def test_generic_failed_review_changes_plan_and_records_before_after(db, m
             result = no_data_analysis()
         elif purpose in {"task_case_planning", "task_case_replanning"}:
             repair = purpose == "task_case_replanning"
-            parsed = json.loads(prompt)
+            parsed = json.loads(prompt[0]["content"])["task"]
             if repair:
                 assert parsed["failed_checks"] and parsed["previous_output"]
             result = {
@@ -301,6 +352,8 @@ async def test_generic_failed_review_changes_plan_and_records_before_after(db, m
                     }
                 ],
             }
+        elif purpose == "task_case_capability_review":
+            result = {}
         else:
             review_count += 1
             result = {
@@ -309,7 +362,11 @@ async def test_generic_failed_review_changes_plan_and_records_before_after(db, m
                 "evidence_refs": [],
                 "suggested_changes": ["补写一条并检查编号"] if review_count == 1 else [],
             }
-        return {"text": json.dumps(result, ensure_ascii=False), "model": "test-model", "request_id": purpose}
+        return {
+            "text": json.dumps(planning.reply(prompt, result), ensure_ascii=False),
+            "model": "test-model",
+            "request_id": purpose,
+        }
 
     async def run_agent(agent, prompt, bindings, **kwargs):
         text = "1.说清目标。2.确认理解。3.约定下一步。" if review_count else "1.说清目标。2.确认理解。"
@@ -329,7 +386,7 @@ async def test_generic_failed_review_changes_plan_and_records_before_after(db, m
     repair = run["repair_history"][0]
     assert repair["action"] == "targeted_replanning" and repair["outcome"]["passed"]
     assert repair["plan_diff"]["before"] != repair["plan_diff"]["after"]
-    assert len(db.list("plan_versions", p["id"])) == 4
+    assert len(db.list("plan_versions", p["id"])) == 3
 
 
 async def test_planner_missing_data_releases_worker_and_task_can_resume(db, monkeypatch):
@@ -341,19 +398,22 @@ async def test_planner_missing_data_releases_worker_and_task_can_resume(db, monk
             return {"text": json.dumps(no_data_analysis()), "model": "test", "request_id": "requirements"}
         return {
             "text": json.dumps(
-                {
-                    "rationale": "缺少事实依据",
-                    "missing_data": ["当日营业流水及退款明细"],
-                    "steps": [
-                        {
-                            "label": "核验",
-                            "instructions": "读取流水",
-                            "tool_ids": [],
-                            "skill_ids": [],
-                            "success_criteria": ["金额可复算"],
-                        }
-                    ],
-                }
+                planning.reply(
+                    prompt,
+                    {
+                        "rationale": "缺少事实依据",
+                        "missing_data": ["当日营业流水及退款明细"],
+                        "steps": [
+                            {
+                                "label": "核验",
+                                "instructions": "读取流水",
+                                "tool_ids": [],
+                                "skill_ids": [],
+                                "success_criteria": ["金额可复算"],
+                            }
+                        ],
+                    },
+                )
             ),
             "model": "test",
             "request_id": "missing",
@@ -441,7 +501,8 @@ def test_running_null_node_output_and_source_download_enforce_owner_and_revocati
     )
     detail = task_cases.start(first["id"], REQUESTER, db)
     task = db.get("tasks", detail["task_id"])
-    a = task["snapshot"]["agents"][0]
+    # While the first real node starts its output may be null.
+    a = db.list("agent_versions", "system")[0]
     db.put(
         "nodes",
         {
@@ -449,7 +510,7 @@ def test_running_null_node_output_and_source_download_enforce_owner_and_revocati
             "project_id": p["id"],
             "task_id": task["id"],
             "node_id": "process",
-            "agent_id": a["id"],
+            "agent_id": a["agent_id"],
             "agent_version": a["version"],
             "status": "running",
             "output": None,
@@ -584,7 +645,7 @@ async def test_script_review_is_untrusted_and_contains_actual_code_and_sources(d
 
 
 def test_plan_normalizes_exact_aliases_and_closes_only_available_skill_dependencies():
-    from backend.app.platform.task_case_runtime import normalize_plan
+    from backend.app.platform.planning.graph import normalize_plan
 
     plan = {"steps": [{"tool_ids": ["read_source"], "skill_ids": ["evidence"], "reuse_agent_id": None}]}
     tools = [
@@ -629,25 +690,31 @@ def changed_tool_publication(monkeypatch):
     monkeypatch.setattr(tool_registry, "_tool_specs", published)
 
 
-def test_scoped_publication_retains_agent_and_workflow_versions(db, monkeypatch):
+def test_scoped_step_keeps_its_immutable_published_versions(db, monkeypatch):
+    from backend.app.platform.tool_registry import catalog
+
     p = setup(db, monkeypatch)
     case = create(db, p)
     row = db.get("task_cases", case["id"])
-    with db.transaction() as tx:
-        agent = task_cases._provision_generic(tx, row)
-        workflow_id = task_cases._workflow(tx, row, agent)
+    step = {
+        "label": "现场核算",
+        "instructions": "核对资料统计",
+        "tool_ids": ["table.describe"],
+        "skill_ids": [],
+    }
+
+    def publish():
+        with db.transaction() as tx:
+            return task_cases._save_scoped_agent(tx, row, "compute", step, catalog(include_readiness=False))
+
+    agent = publish()
     old_agent = db.get("agent_versions", agent["id"] + ":1")
-    old_flow = db.get("workflow_versions", workflow_id + ":1")
     changed_tool_publication(monkeypatch)
-    with db.transaction() as tx:
-        updated = task_cases._provision_generic(tx, row)
-        assert updated["id"] == agent["id"] and updated["current_version"] == 2
-        assert task_cases._workflow(tx, row, updated) == workflow_id
-        assert task_cases._provision_generic(tx, row)["current_version"] == 2
+    updated = publish()
+    assert updated["id"] == agent["id"] and updated["current_version"] == 2
+    assert publish()["current_version"] == 2
     assert db.get("agent_versions", agent["id"] + ":1") == old_agent
-    assert db.get("workflow_versions", workflow_id + ":1") == old_flow
-    flow = db.get("workflows", workflow_id)
-    assert flow["current_version"] == 2 and flow["nodes"][0]["agent_version"] == 2
+    assert not db.list("workflows", p["id"], task_case_id=case["id"])
 
 
 def test_same_case_can_resume_after_data_revision_and_new_tool_publication(db, monkeypatch):
@@ -677,14 +744,16 @@ def test_same_case_can_resume_after_data_revision_and_new_tool_publication(db, m
     after = task_cases.start(case["id"], REQUESTER, db)
     assert after["status"] == "accepted" and after["task_id"] != old_run["id"]
     new_run = db.get("tasks", after["task_id"])
-    assert new_run["snapshot"]["agents"][0]["id"] != old_snapshot["agents"][0]["id"]
+    assert new_run["snapshot"]["agents"] == old_snapshot["agents"] == []
+    assert not new_run["snapshot"]["workflow"]["nodes"]
+    assert not db.list("agents", p["id"], task_case_id=case["id"])
+    assert not db.list("workflows", p["id"], task_case_id=case["id"])
     assert db.get("tasks", old_run["id"])["snapshot"] == old_snapshot
     assert len(after["runs"]) == 2
-    task_cases.validate_frozen(new_run["snapshot"]["agents"][0], db)
 
 
 @pytest.mark.parametrize("corrected", [True, False])
-async def test_invalid_plan_is_audited_and_gets_only_one_specific_correction(db, monkeypatch, corrected):
+async def test_invalid_plan_is_audited_and_only_gets_bounded_corrections(db, monkeypatch, corrected):
     p = setup(db, monkeypatch)
     case = create(db, p, goal="解释清晰沟通的三个原则", public_egress_authorized=True)
     calls = []
@@ -695,8 +764,8 @@ async def test_invalid_plan_is_audited_and_gets_only_one_specific_correction(db,
             result = no_data_analysis()
         elif purpose in {"task_case_planning", "task_case_plan_correction"}:
             if purpose == "task_case_plan_correction":
-                assert '"planning_validation_errors"' in prompt and '"unknown_tool"' in prompt
-                assert '"id":"made.up"' in prompt
+                checks = json.loads(prompt[-1]["content"])["observation"]["checks"]
+                assert any(x.get("id") == "made.up" and x["code"] == "unknown_tool" for x in checks)
             result = {
                 "rationale": "根据明确原则撰写",
                 "missing_data": [],
@@ -714,7 +783,11 @@ async def test_invalid_plan_is_audited_and_gets_only_one_specific_correction(db,
             }
         else:
             result = {"verdict": "passed", "issues": [], "evidence_refs": [], "suggested_changes": []}
-        return {"text": json.dumps(result, ensure_ascii=False), "model": "test-model", "request_id": purpose}
+        return {
+            "text": json.dumps(planning.reply(prompt, result), ensure_ascii=False),
+            "model": "test-model",
+            "request_id": purpose,
+        }
 
     async def run_agent(*args, **kwargs):
         calls.append("execution")
@@ -730,12 +803,12 @@ async def test_invalid_plan_is_audited_and_gets_only_one_specific_correction(db,
     monkeypatch.setattr(runtime.model_gateway, "complete", complete)
     monkeypatch.setattr(runtime.model_gateway, "run_agent", run_agent)
     run = await drain(db, "plan-correction")
-    assert calls.count("task_case_plan_correction") == 1
+    assert calls.count("task_case_plan_correction") == (1 if corrected else 3)
     assert run["status"] == ("succeeded" if corrected else "failed"), run.get("result")
     assert ("execution" in calls) is corrected
     detail = task_cases.get(case["id"], REQUESTER, db)
     rejected = [plan for plan in detail["plans"] if plan["status"] == "rejected"]
-    assert len(rejected) == (1 if corrected else 2)
+    assert len(rejected) == (1 if corrected else 4)
     for rejected_plan in rejected:
         assert rejected_plan["validation_errors"] == [{"step": 1, "code": "unknown_tool", "id": "made.up"}]
         assert "made.up" in rejected_plan["raw_response"] and rejected_plan["checksum"]
@@ -795,6 +868,8 @@ async def test_two_nodes_reuse_actual_calculation_without_repeating_tool_call(db
                     },
                 ],
             }
+        elif purpose == "task_case_capability_review":
+            data = {}
         else:
             body = json.loads(prompt)
             assert body["verified_calculations"][0]["result"]["fields"]["value"]["sum"] == "5"
@@ -804,7 +879,11 @@ async def test_two_nodes_reuse_actual_calculation_without_repeating_tool_call(db
                 "evidence_refs": [source["id"]],
                 "suggested_changes": [],
             }
-        return {"text": json.dumps(data, ensure_ascii=False), "model": "test-model", "request_id": purpose}
+        return {
+            "text": json.dumps(planning.reply(prompt, data), ensure_ascii=False),
+            "model": "test-model",
+            "request_id": purpose,
+        }
 
     async def run_agent(agent, prompt, bindings, **kwargs):
         body = json.loads(prompt)
@@ -1043,7 +1122,7 @@ async def test_upstream_citation_validation_repairs_only_exact_unique_quote_and_
         elif purpose in {"task_case_planning", "task_case_replanning"}:
             revised = purpose == "task_case_replanning"
             if revised:
-                context = json.loads(prompt)
+                context = json.loads(prompt[0]["content"])["task"]
                 replans.append(context)
                 assert any(issue["code"] == "source_span_boundaries" for issue in context["failed_checks"])
                 assert context["previous_output"] and "data.locate_evidence" in json.dumps(
@@ -1078,7 +1157,11 @@ async def test_upstream_citation_validation_repairs_only_exact_unique_quote_and_
                 "evidence_refs": [source["id"]],
                 "suggested_changes": [],
             }
-        return {"text": json.dumps(data, ensure_ascii=False), "model": "test-model", "request_id": purpose}
+        return {
+            "text": json.dumps(planning.reply(prompt, data), ensure_ascii=False),
+            "model": "test-model",
+            "request_id": purpose,
+        }
 
     async def run_agent(agent, prompt, bindings, **kwargs):
         context = json.loads(prompt)
@@ -1176,7 +1259,10 @@ async def test_missing_data_countercheck_uses_profiles_and_preserves_real_blocke
     async def complete(prompt, *, purpose, **kwargs):
         calls.append((purpose, kwargs["run_id"]))
         if purpose in {"task_case_requirements", "task_case_planning"}:
-            assert json.loads(prompt)["declared_source_count"] == 1 and source_key not in prompt
+            payload = (
+                json.loads(prompt[0]["content"])["task"] if isinstance(prompt, list) else json.loads(prompt)
+            )
+            assert payload["declared_source_count"] == 1 and source_key not in str(payload)
             assert "上游系统通过接口推送" in kwargs["system"] and "通过接口回传缺口" in kwargs["system"]
             assert "不要要求终端用户上传文件" in kwargs["system"]
         if purpose == "task_case_requirements":
@@ -1196,9 +1282,10 @@ async def test_missing_data_countercheck_uses_profiles_and_preserves_real_blocke
             }
         elif purpose in {"task_case_planning", "task_case_data_gap_review"}:
             if purpose == "task_case_data_gap_review":
-                assert "data_gap_countercheck" in prompt and "data_profiles" in prompt
-                assert "revenue" in prompt and "cost" in prompt and goal in prompt
-                assert "可推导" in prompt and "真实缺口" in prompt
+                packet = prompt[0]["content"]
+                assert "data_gap_countercheck" in packet and "profile" in packet
+                assert "revenue" in packet and "cost" in packet and goal in packet
+                assert "可推导" in packet and "真实缺口" in packet
             keep = genuine_gap or purpose == "task_case_planning"
             data = {
                 "rationale": "用户要求到账日分组，现有字段无实际到账日期且无法推导"
@@ -1222,7 +1309,11 @@ async def test_missing_data_countercheck_uses_profiles_and_preserves_real_blocke
                 "evidence_refs": [source["id"]],
                 "suggested_changes": [],
             }
-        return {"text": json.dumps(data, ensure_ascii=False), "model": "test-model", "request_id": purpose}
+        return {
+            "text": json.dumps(planning.reply(prompt, data), ensure_ascii=False),
+            "model": "test-model",
+            "request_id": purpose,
+        }
 
     async def run_agent(agent, prompt, bindings, **kwargs):
         executions.append("actual_profile")
@@ -1369,3 +1460,60 @@ def test_failed_materials_batch_rolls_back_files_as_well_as_records(tmp_path, db
         )
     assert not list(uploads.iterdir())
     assert not db.list("data_assets", p["id"])
+
+
+async def test_recover_missing_container_retries_same_materials_and_remaining_budget_once(db, monkeypatch):
+    from backend.app.platform import script_sandbox
+
+    p = setup(db, monkeypatch)
+    first = create(db, p, goal="给新同学写一段欢迎辞", public_egress_authorized=True)
+    calls = []
+
+    async def complete(prompt, *, purpose, **kwargs):
+        calls.append(purpose)
+        return {"text": json.dumps(no_data_analysis()), "request_id": "r", "model": "synthetic"}
+
+    monkeypatch.setattr(runtime.model_gateway, "complete", complete)
+
+    def unavailable():
+        raise script_sandbox.PlanningUnavailable("请启动本机容器服务。")
+
+    monkeypatch.setattr(script_sandbox, "planning_environment", unavailable)
+    failed = await drain(db, "offline-worker")
+    assert failed["status"] == "failed" and failed["reason_code"] == "planning_sandbox_unavailable"
+    assert calls == ["task_case_requirements"]
+    app = application()
+    app.dependency_overrides[auth.get_current_user] = lambda: REQUESTER
+    old = failed["id"]
+    usage = runtime.model_gateway.ledger.usage
+
+    def charged(*args, **kwargs):
+        return {**usage(*args, **kwargs), "total_cny": 0.35 if kwargs.get("run_id") == old else 0}
+
+    monkeypatch.setattr(runtime.model_gateway.ledger, "usage", charged)
+    with monkeypatch.context() as m:
+        m.setattr(
+            runtime.model_gateway.ledger, "usage", lambda *args, **kw: {**usage(*args, **kw), "total_cny": 1}
+        )
+        assert not task_cases.get(first["id"], REQUESTER, db)["can_retry"]
+        with pytest.raises(service.DomainError, match="上限"):
+            task_cases.start(first["id"], REQUESTER, db, retry_of=old)
+        assert db.get("task_cases", first["id"])["task_id"] == old
+    with TestClient(app) as client:
+        target = f"/api/v2/task-cases/{first['id']}"
+        status = client.get(target).json()
+        assert status["can_retry"] and status["task_id"] == old
+        url = target + "/start"
+        assert client.post(url, params={"retry_of": "unknown"}).status_code == 404
+        repeated = client.post(url, params={"retry_of": old})
+        assert repeated.status_code == 202, repeated.text
+        queued = repeated.json()
+        new = queued["task_id"]
+        assert new != old and queued["public_egress_authorized"] and not queued["can_retry"]
+        assert len(queued["runs"]) == 3
+        assert queued["input_refs"] == status["input_refs"]
+        assert db.get("tasks", new)["request"]["max_cost_cny"] == 1.65
+        assert client.post(url, params={"retry_of": old}).json()["task_id"] == new
+        assert client.post(url, params={"retry_of": new}).status_code == 409
+        assert db.get("tasks", old)["status"] == "failed"
+        assert db.get("task_cases", first["id"])["task_ids"] == [first["task_id"], old, new]
