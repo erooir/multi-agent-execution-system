@@ -87,6 +87,23 @@ async function install(
           {
             id: "prior-run",
             status: options.existingStatus,
+            ...(options.existingStatus === "cancelled"
+              ? {
+                  planning: {
+                    calls: 1,
+                    runs: 1,
+                    activity: [
+                      { tool: "compute_plan", run: 1, status: "INTERRUPTED" },
+                    ],
+                    candidates: [
+                      {
+                        run: 1,
+                        graph: { nodes: [{ description: "待核对的月度汇总" }] },
+                      },
+                    ],
+                  },
+                }
+              : {}),
             created_at: stamp,
             finished_at: stamp,
           },
@@ -420,6 +437,21 @@ async function install(
                       source_reads: 1,
                       advice_received: 1,
                       run: 2,
+                      activity: [
+                        { tool: "inspect_table", status: "observed" },
+                        {
+                          tool: "compute_plan",
+                          run: 1,
+                          issues: ["unknown_tool"],
+                        },
+                        { tool: "consult", status: "ADVICE" },
+                        {
+                          tool: "compute_plan",
+                          run: 2,
+                          status: "DETAILS_AVAILABLE_REVIEW_BEFORE_COMMIT",
+                        },
+                        { tool: "submit", status: "COMMITTED" },
+                      ],
                       decision_trace: "DO_NOT_DISPLAY_TRACE",
                     },
                     delivery_node: "analyze",
@@ -727,6 +759,15 @@ test("被拒绝的计划保持未执行，显示具体纠正和依赖补齐但�
   await expect(
     frozen.getByText(/读取资料 1 次，获得助手建议 1 次/),
   ).toBeVisible();
+  await frozen.getByText("查看规划过程", { exact: true }).click();
+  for (const item of [
+    "读取表格",
+    "第 1 次计算流程 · 工具不在可用目录中",
+    "征求助手建议 · 已收到建议",
+    "第 2 次计算流程 · 等待核对所选能力",
+    "提交方案 · 已确认方案",
+  ])
+    await expect(frozen.getByText(item, { exact: true })).toBeVisible();
   await frozen.getByText("查看所选工具和技能").click();
   await expect(
     frozen.getByText("可用工具：合计核对", { exact: true }),
@@ -824,6 +865,18 @@ for (const status of ["failed", "partial", "cancelled"] as const) {
     await expect(
       page.getByText(/重试会使用现有资料，沿用本任务的剩余额度/),
     ).toBeVisible();
+    if (status === "cancelled") {
+      await page.getByText("规划、执行与审核记录", { exact: true }).click();
+      await expect(
+        page.getByText("任务处理 1 · 规划中止，未执行本轮方案"),
+      ).toBeVisible();
+      await page.getByText("查看规划过程", { exact: true }).click();
+      await expect(page.getByText("第 1 次计算流程 · 中途停止")).toBeVisible();
+      await expect(
+        page.getByText(/备选方案（未执行）\s*待核对的月度汇总/),
+      ).toBeVisible();
+      await expect(page.getByText(/资料就绪后会生成流程/)).toHaveCount(0);
+    }
     if (status === "partial")
       await expect(
         page.getByText("上一轮部分交付，仍缺一月。", { exact: true }),

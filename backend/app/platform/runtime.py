@@ -2424,7 +2424,9 @@ def _finish(execution: Execution, status: str, reason_code: str | None = None, m
                 error=reason_code,
             )
             tx.put("nodes", node)
-        task.pop("planning_checkpoint", None)
+        from .planning.state import finish_unsubmitted
+
+        finish_unsubmitted(task)
         task.update(
             status=status,
             reason_code=reason_code,

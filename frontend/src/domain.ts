@@ -98,7 +98,7 @@ export const reasonNames: Record<string, string> = {
   ledger_unavailable: "费用记录暂时无法读取，请检查存储位置和权限后重试",
   no_compatible_agent: "没有匹配且已授权的智能体",
   planning_sandbox_unavailable:
-    "生成流程的隔离环境不可用。请在运行平台的电脑上启动 Docker 或 Podman，确认已安装 Python 镜像后重试。",
+    "流程生成组件暂时不可用。请检查平台安装是否完整，修复后可直接重试，已上传的资料会保留。",
   planning_context_changed: "生成流程时资料或可用能力发生了变化，请重新生成。",
   planning_token_limit: "规划内容过长，请精简目标或分批处理资料。",
   planning_timeout: "生成流程超时，请检查模型服务后重试。",

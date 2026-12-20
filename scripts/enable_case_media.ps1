@@ -1,6 +1,12 @@
 # Source this before starting an API/worker. Never download at runtime.
-$workspaceMediaHome = Join-Path (Split-Path -Parent $PSScriptRoot) '.local/offline-media'
-$mediaHome = if ($env:HANGZHI_MEDIA_HOME) { $env:HANGZHI_MEDIA_HOME } elseif (Test-Path -LiteralPath $workspaceMediaHome) { $workspaceMediaHome } else { 'E:\Hangzhi\offline-media' }
+$mediaHome = $env:HANGZHI_MEDIA_HOME
+if (-not $mediaHome) {
+    $mediaHome = Join-Path (Split-Path -Parent $PSScriptRoot) '.local/offline-media'
+    $previousMediaHome = 'E:\Hangzhi\offline-media'
+    if (-not (Test-Path -LiteralPath $mediaHome) -and (Test-Path -LiteralPath $previousMediaHome -PathType Container -ErrorAction SilentlyContinue)) {
+        $mediaHome = $previousMediaHome
+    }
+}
 foreach ($programName in @('tesseract','ffmpeg','ffprobe')) {
     $varName = 'HANGZHI_'+$programName.ToUpperInvariant()+'_PATH'
     $programFile = Join-Path $mediaHome "runtime/Library/bin/$programName.exe"

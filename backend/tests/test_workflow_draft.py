@@ -18,7 +18,6 @@ URL = "/v1/workflows/draft"
 
 @pytest.fixture
 def editor(site, monkeypatch):
-    planning.sandbox(monkeypatch)
     client, user, body, _ = site
     user.update(downstream.fixtures.ADMIN, username=downstream.fixtures.ADMIN["id"])
     auth.store.save("users", user)
@@ -109,7 +108,7 @@ def test_authorized_model_draft_is_editable_without_execution(db, editor, monkey
 
 
 async def test_draft_via_gateway_then_run_saved_parallel_template(db, editor, site, endpoint, monkeypatch):
-    # Loopback provider, real SDK and meter, synthetic computation receipt.
+    # Loopback provider, real SDK, meter and graph computation.
     client, body = editor
     model, seen, options = endpoint
     options["replies"] = [json.dumps(planning.action(proposal()), ensure_ascii=False)]
@@ -262,35 +261,35 @@ def test_multi_request_draft_reviews_skill_versions_and_stays_a_draft(db, editor
     assert len(calls) == 2 and not db.list("tasks") and drafts == db.list("workflows")
 
 
-def test_missing_planner_container_never_spends_or_breaks_local_draft(editor, monkeypatch):
-    from backend.app.platform import script_sandbox
+def test_missing_planner_dependency_never_spends_or_breaks_local_draft(editor, monkeypatch):
+    from backend.app.platform.planning import sandbox
 
     client, body = editor
 
     def unavailable():
-        raise script_sandbox.PlanningUnavailable("请先启动本机容器服务。")
+        raise sandbox.PlanningUnavailable("请重新安装项目依赖。")
 
-    monkeypatch.setattr(script_sandbox, "planning_environment", unavailable)
+    monkeypatch.setattr(sandbox, "prepare", unavailable)
     response = client.post(URL, json=body)
     assert response.status_code == 503 and response.json()["detail"]["code"] == "planning_sandbox_unavailable"
     assert client.post(URL, json={**body, "public_egress_authorized": False}).status_code == 200
 
 
 def test_draft_keeps_source_and_predecessor_on_the_same_node(db, editor, monkeypatch):
-    from backend.app.platform import script_sandbox
+    from backend.app.platform.planning import sandbox
 
     client, body = editor
-    compute = script_sandbox.run_planning_program
+    compute = sandbox.run_program
 
-    def include_original(*args):
-        receipt = compute(*args)
+    async def include_original(*args):
+        receipt = await compute(*args)
         out = json.loads(receipt["stdout"])
         node = next(n for n in out["plan"]["nodes"] if n["id"] == "merge")
         node["inputs"].append({"name": "original", "kind": "PUBLIC", "source": "input", "output": ""})
         receipt["stdout"] = json.dumps(out)
         return receipt
 
-    monkeypatch.setattr(script_sandbox, "run_planning_program", include_original)
+    monkeypatch.setattr(sandbox, "run_program", include_original)
 
     async def complete(*args, **kwargs):
         return {"text": json.dumps(planning.action(proposal()))}

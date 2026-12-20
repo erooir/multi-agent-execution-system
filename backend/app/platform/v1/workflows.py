@@ -14,7 +14,7 @@ from .. import service as s
 from ..planning import construct
 from ..planning.actions import ToolError
 from ..planning.graph import review_graph
-from ..script_sandbox import PlanningUnavailable
+from ..planning.sandbox import PlanningUnavailable
 from ..tool_registry import catalog as tool_catalog
 from ..tool_registry import freeze_bindings, validate_frozen
 from .contracts import Item, Key, Strict

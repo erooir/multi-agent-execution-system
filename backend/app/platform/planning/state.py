@@ -9,6 +9,64 @@ from .graph import has_errors
 RETAINED_CONTEXT_CHARS = 96000
 
 
+def candidate_summaries(state, *, keep_alternatives=False, selected_hash=None):
+    """Keep each distinct graph once. The selected one is already in the plan version."""
+    saved = {selected_hash}
+    candidates = []
+    for row in state.get("candidates", {}).values():
+        item = {k: row[k] for k in ("run", "revision", "plan_hash")}
+        item["nodes"] = len(row["plan"]["nodes"])
+        if keep_alternatives and row["plan_hash"] not in saved:
+            item["graph"] = row["plan"]
+            saved.add(row["plan_hash"])
+        candidates.append(item)
+    return candidates
+
+
+def planning_record(journal, selected_hash=None):
+    """Durable history for the task page, independent of the model's temporary context."""
+    state = journal["workspace"]
+    executions = journal.get("compute_runs", {})
+    activity = []
+    for event in journal["events"]:
+        step = {k: event[k] for k in ("turn", "tool", "revision", "status")}
+        if run := executions.get(f"main/{event['turn'] - 1}"):
+            step["run"] = run["run"]
+        issues = [e["code"] for e in event.get("checks", []) if e["severity"] == "ERROR"]
+        if event.get("error") or issues:
+            step["issues"] = issues or ["construction_rejected"]
+        activity.append(step)
+    # Cancellation may happen after a computation has started but before the
+    # planner has recorded a new observation. Preserve that step too.
+    pending = journal.get("pending") or {}
+    last = executions.get(pending.get("logical_id"))
+    if len(activity) == journal["turn"] and (last or pending.get("consult")):
+        activity.append(
+            {
+                "turn": journal["turn"] + 1,
+                "tool": "compute_plan" if last else "consult",
+                "revision": state["revision"],
+                "status": "INTERRUPTED",
+                **({"run": last["run"]} if last else {}),
+            }
+        )
+    return {
+        "calls": journal["calls"],
+        "runs": len(executions),
+        "source_reads": len(state["observations"]),
+        "advice_received": sum(e["tool"] == "consult" and e["status"] == "ADVICE" for e in activity),
+        "activity": activity,
+        "candidates": candidate_summaries(state, keep_alternatives=True, selected_hash=selected_hash),
+    }
+
+
+def finish_unsubmitted(task):
+    """An unsuccessful or cancelled run can have checked drafts but no frozen plan."""
+    checkpoint = task.pop("planning_checkpoint", None) or {}
+    if checkpoint.get("journal") and not checkpoint.get("recorded"):
+        task["unfinished_planning"] = planning_record(checkpoint["journal"])
+
+
 def retained_observations(records):
     """Keep one model-facing copy of each selected observation and index source reads."""
     unique = {}

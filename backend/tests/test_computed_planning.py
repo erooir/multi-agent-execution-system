@@ -2,15 +2,14 @@
 
 import hashlib
 import json
-import os
 from copy import deepcopy
 from unittest.mock import AsyncMock
 
 import pytest
 
 from backend.app import model_gateway
-from backend.app.platform import script_sandbox, service
-from backend.app.platform.planning import construct
+from backend.app.platform import service
+from backend.app.platform.planning import construct, sandbox
 from backend.app.platform.planning.actions import ToolError
 from backend.app.platform.planning.computation import _decode_result
 from backend.app.platform.planning.graph import TaskAdapter
@@ -61,7 +60,7 @@ def compute(rev=0, design=None, code="# synthetic"):
     return action("compute_plan", code=code, design=design or {}, expected_revision=rev)
 
 
-def session(*actions, task=None, environment=None, **kwargs):
+def session(*actions, task=None, runtime_id="synthetic", **kwargs):
     responses = iter(actions)
 
     async def complete(messages, **request):
@@ -77,7 +76,7 @@ def session(*actions, task=None, environment=None, **kwargs):
         task or task_input(),
         adapter.catalog,
         adapter,
-        environment or {"image": "synthetic"},
+        runtime_id,
         purpose="task_case_planning",
         complete=AsyncMock(side_effect=complete),
         inputs=kwargs.pop(
@@ -100,17 +99,19 @@ def session(*actions, task=None, environment=None, **kwargs):
 def jobs(monkeypatch):
     packets = []
 
-    def run(code, payload, environment):
+    async def run(code, payload):
         packets.append(payload)
         assert code == "# synthetic"
         if payload["design"].get("exit"):
             return {"returncode": 1, "stderr": "invalid design"}
         graph = valid()
+        if variant := payload["design"].get("variant"):
+            graph["nodes"][0]["description"] = variant
         if payload["design"].get("empty"):
             graph["nodes"] = []
         return {"returncode": 0, "stdout": json.dumps({"plan": graph, "decision_trace": {"branches": 2}})}
 
-    monkeypatch.setattr(script_sandbox, "run_planning_program", run)
+    monkeypatch.setattr(sandbox, "run_program", run)
     return packets
 
 
@@ -131,6 +132,8 @@ async def test_durable_resume_once_per_paid_turn(jobs, stage):
     with pytest.raises(Interrupted):
         await planner.run()
     assert planner.complete.await_count == 1
+    if stage == "submitted":
+        assert "# synthetic" not in json.dumps(snapshot)
     resumed = session(journal=snapshot)
     result = await resumed.run()
     resumed.complete.assert_not_awaited()
@@ -191,7 +194,7 @@ async def test_replay_checks_receipt_history_context_and_execution(jobs):
         saved = state["submission"]
         run = changed["compute_runs"]["main/0"]
         if field == "program":
-            run["code"] = "# unexpected"
+            run["program_sha256"] = "0" * 64
         elif field == "receipt":
             run["receipt"]["stdout"] += " "
         elif field == "history":
@@ -294,26 +297,27 @@ def test_capability_grants_and_handoffs_are_checked_before_export(field, value, 
     assert code in [c["code"] for c in a.validate(d, task_input(), a.catalog)]
 
 
-async def test_unavailable_container_blocks_only_planning_before_model(monkeypatch):
-    monkeypatch.setattr(script_sandbox, "configuration", lambda: {"ready": False})
-    monkeypatch.setattr(script_sandbox.shutil, "which", lambda *_: None)
+async def test_missing_dependency_blocks_only_planning_before_model(monkeypatch):
+    def unavailable():
+        raise sandbox.PlanningUnavailable("请重新安装项目依赖")
+
+    monkeypatch.setattr(sandbox, "prepare", unavailable)
     complete = AsyncMock()
-    with pytest.raises(script_sandbox.PlanningUnavailable, match="Docker"):
+    with pytest.raises(sandbox.PlanningUnavailable, match="项目依赖"):
         await construct(
             task_input(), tools=[], skills=[], reusable=[], complete=complete, purpose="test", system=""
         )
     complete.assert_not_awaited()
 
 
-@pytest.mark.skipif(
-    os.getenv("HANGZHI_TEST_PLANNING_DOCKER") != "true",
-    reason="requires locally provisioned container engine",
-)
-async def test_isolated_planner_reads_only_payload_and_builds_a_real_graph():
+async def test_isolated_planner_reads_only_payload_and_builds_a_real_graph(monkeypatch, tmp_path):
+    monkeypatch.setenv("DEEPSEEK_API_KEY_ZX", "synthetic-local-only")
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.chdir(tmp_path)
     code = """import json,os
 packet = json.load(open('/input/payload.json'))
-assert os.getuid() == 65534 and 'DEEPSEEK_API_KEY_ZX' not in os.environ
-assert set(os.listdir('/sys/class/net')) == {'lo'}
+assert 'DEEPSEEK_API_KEY_ZX' not in os.environ
+assert os.listdir('/input') == ['payload.json']
 task = packet['task']
 nodes=[]
 for k in [*packet['design']['branches'], 'join']:
@@ -324,10 +328,9 @@ for k in [*packet['design']['branches'], 'join']:
 print(json.dumps({'plan':dict(goal=task['goal'],deliverables=task['deliverables'],resources={},
     nodes=nodes,deliveries=[dict(name=task['deliverables'][0],node='join',output='text')])}))
 """
-    p = session(
-        compute(design={"branches": ["x", "y"]}, code=code), environment=script_sandbox.planning_environment()
-    )
+    p = session(compute(design={"branches": ["x", "y"]}, code=code), runtime_id=sandbox.prepare())
     done = await p.run()
+    assert not list(tmp_path.iterdir())
     assert done["status"] == "COMMITTED" and done["execution_plan"]["plan"]["steps"][-1]["depends_on"] == [
         "x",
         "y",
@@ -401,9 +404,9 @@ async def test_explicit_inspection_can_precede_compute_and_uses_real_binding(mon
     for n in plan["nodes"]:
         n["capability_id"] = "agent.table"
     monkeypatch.setattr(
-        script_sandbox,
-        "run_planning_program",
-        lambda *args: {"returncode": 0, "stdout": json.dumps({"plan": plan})},
+        sandbox,
+        "run_program",
+        AsyncMock(return_value={"returncode": 0, "stdout": json.dumps({"plan": plan})}),
     )
     proposal = compute()
     proposal["arguments"]["submit"] = True
@@ -555,32 +558,66 @@ async def test_consultation_reserves_tokens_as_well_as_requests(jobs):
     blocked.complete.assert_not_awaited()
 
 
-def test_planning_can_use_local_docker_when_configured_podman_is_down(monkeypatch):
-    from types import SimpleNamespace
+async def test_files_and_environment_are_private_per_calculation(tmp_path, monkeypatch):
+    import asyncio
 
-    monkeypatch.setenv("DOCKER_HOST", "tcp://unreachable.invalid:1234")
-    monkeypatch.setenv("HANGZHI_PLANNING_IMAGE", "python:3.12-slim")
-    monkeypatch.setattr(script_sandbox, "configuration", lambda: {"ready": True, "image": "configured"})
-    monkeypatch.setattr(script_sandbox, "_prefix", lambda _: ["podman"])
+    monkeypatch.setenv("HANGZHI_PORTABLE_TEST", "not-for-the-guest")
+    monkeypatch.chdir(tmp_path)
+    outside = tmp_path / "only-on-the-host"
+    outside.write_text("test", encoding="utf-8")
+    code = """import json, os
+from pathlib import Path
+with open('/input/payload.json', encoding='utf-8') as f:
+    data = json.load(f)
+assert not Path(data['path']).exists()
+assert not os.getenv('HANGZHI_PORTABLE_TEST')
+scratch = Path('/input/scratch')
+assert not scratch.exists()
+scratch.write_text(data['label'])
+print(json.dumps([scratch.read_text(), data['goal']],ensure_ascii=False))"""
+    goal = "带中文、引号'、换行\n和反斜线\\的资料"
+    labels = ["one", "二", "三"]
+    replies = await asyncio.gather(
+        *(sandbox.run_program(code, {"label": k, "goal": goal, "path": str(outside)}) for k in labels)
+    )
+    assert [json.loads(r["stdout"]) for r in replies] == [[k, goal] for k in labels]
+    assert list(tmp_path.iterdir()) == [outside]
 
-    def down(*_):
-        raise ValueError("sandbox_engine_unavailable")
 
-    monkeypatch.setattr(script_sandbox, "_verify_engine", down)
-    monkeypatch.setattr(script_sandbox.shutil, "which", lambda name: name)
-    image = "sha256:" + "a" * 64
-    calls = []
+async def test_failed_limited_and_cancelled_programs_do_not_leave_files(tmp_path, monkeypatch):
+    import asyncio
 
-    def inspect(command, **kwargs):
-        calls.append(command)
-        assert command[0:2] == ["docker", "--host"] and command[2].startswith(("npipe://", "unix://"))
-        assert command[3:] == ["image", "inspect", "python:3.12-slim"]
-        result = [{"Os": "linux", "Config": {}, "Id": image}]
-        return SimpleNamespace(returncode=0, stdout=json.dumps(result))
+    monkeypatch.chdir(tmp_path)
+    write = "open('/input/scratch','w').write('temporary')\n"
+    for operation in ["raise ValueError('invalid')", "print('x'*140000)", "while True: pass"]:
+        result = await sandbox.run_program(write + operation, {})
+        assert result["returncode"] and not result.get("stdout")
+    task = asyncio.create_task(sandbox.run_program(write + "while True: pass", {}))
+    await asyncio.sleep(0.02)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    after = await sandbox.run_program("import os; print(os.listdir('/input'))", {})
+    assert after["stdout"].strip() == "['payload.json']"
+    assert not list(tmp_path.iterdir())
 
-    monkeypatch.setattr(script_sandbox.subprocess, "run", inspect)
-    environment = script_sandbox.planning_environment()
-    assert not environment["podman"] and environment["image"] == image and len(calls) == 1
-    monkeypatch.setattr(script_sandbox.shutil, "which", lambda name: None)
-    with pytest.raises(script_sandbox.PlanningUnavailable, match="Podman"):
-        script_sandbox.planning_environment()
+
+async def test_valid_alternative_history_survives_source_cleanup_and_restart(jobs):
+    p = session(
+        compute(),
+        compute(1, {"variant": "备选"}),
+        action("submit_candidate", run=1, expected_revision=2),
+        candidate_policy="explicit",
+    )
+    result = await p.run()
+    assert result["computation"]["run"] == 1
+    assert result["computation"]["program_sha256"] == hashlib.sha256(b"# synthetic").hexdigest()
+    assert result["activity"][-1]["status"] == "COMMITTED"
+    first, other = result["candidates"]
+    assert "graph" not in first and other["graph"]["nodes"][0]["description"] == "备选"
+    snapshot = json.dumps(p.journal)
+    assert "# synthetic" not in snapshot
+    again = session(journal=json.loads(snapshot), candidate_policy="explicit")
+    assert await again.run() == result
+    again.complete.assert_not_awaited()
+    assert len(jobs) == 2

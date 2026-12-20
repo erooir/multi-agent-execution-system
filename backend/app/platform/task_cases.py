@@ -932,6 +932,11 @@ def _aggregate_trace(tx, row, out, runs):
                 for k in ("id", "status", "reason_code", "revision", "created_at", "finished_at")
             },
             "phase": run.get("task_case_phase", "execution"),
+            **(
+                {"planning": run["unfinished_planning"]}
+                if not out.get("content_withheld") and run.get("unfinished_planning")
+                else {}
+            ),
             "detail_url": f"/api/v2/task-cases/{row['id']}/runs/{run['id']}",
         }
         for run in runs

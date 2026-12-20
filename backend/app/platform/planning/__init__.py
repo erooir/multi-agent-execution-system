@@ -2,7 +2,7 @@
 
 import asyncio
 
-from .. import script_sandbox
+from . import sandbox
 from .graph import TaskAdapter
 from .session import MAX_REQUESTS, PlanningSession
 
@@ -25,7 +25,7 @@ async def construct(
     max_requests=MAX_REQUESTS,
 ):
     """Produce a checked graph. Authorization, quota and execution remain with the caller."""
-    environment = await asyncio.to_thread(script_sandbox.planning_environment)
+    runtime_id = await asyncio.to_thread(sandbox.prepare)
     adapter = TaskAdapter(tools, skills, reusable, draft=draft, remaining=remaining)
     # A draft explicitly limited to one request must supply the complete catalog up front.
     single = draft and max_requests == 1
@@ -35,7 +35,7 @@ async def construct(
         "自主决定是否先读资料、查能力或咨询。按实际输入构造流程，禁止直接打印预先列好的整张图。"
         "调用 compute_plan 时，arguments 的第一项先写完整的 Python 程序 code，程序中的字符串尽量用单引号，"
         "换行写成 JSON 转义。design 只放程序用到的参数，没有参数就写空对象。expected_revision 用当前 revision。"
-        "程序用 Python 3.12 标准库，最多 20000 字节。"
+        "程序使用 Python 标准库，最多 20000 字节。只读 /input/payload.json，不访问网络和外部文件。"
         "plan 必须同时有 goal、deliverables、resources、nodes、deliveries。用任务中的 goal、deliverables 原值。"
         "每个节点都必须写出 id、description、method、capability_id、inputs、outputs、depends_on 七项。"
         "步骤 id 用英文字母开头，不用 input。根据目录和设计逐步匹配能力、构建节点，用输入绑定推导 depends_on，"
@@ -66,7 +66,7 @@ async def construct(
         task,
         adapter.catalog,
         adapter,
-        environment,
+        runtime_id,
         complete=complete,
         purpose=purpose,
         system=system,

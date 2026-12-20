@@ -1,14 +1,15 @@
 """Computed drafts, retained candidates and verified promotion of the submitted run."""
 
-import asyncio
+import hashlib
 import json
 import time
 from copy import deepcopy
 
-from .. import script_sandbox
 from ..service import digest
+from . import sandbox
 from .actions import ToolError
 from .graph import has_errors
+from .state import candidate_summaries
 
 PLAN_CONTRACT = {
     "goal": "task goal",
@@ -70,8 +71,8 @@ class Computation:
     def _request(self, slot):
         observations = self.workspace.state["observations"][: slot["observation_count"]]
         return {
-            "code": slot["code"],
-            "image": self.environment["image"],
+            "program_sha256": slot["program_sha256"],
+            "runtime": self.runtime_id,
             "payload": {
                 "task": self.task,
                 "catalog": self.catalog,
@@ -93,15 +94,7 @@ class Computation:
             return {"revision": state["revision"], "candidate": records[str(run)]}
         return {
             "revision": state["revision"],
-            "candidates": [
-                {
-                    "run": row["run"],
-                    "revision": row["revision"],
-                    "plan_hash": row["plan_hash"],
-                    "nodes": len(row["plan"]["nodes"]),
-                }
-                for row in records.values()
-            ],
+            "candidates": candidate_summaries(state),
         }
 
     def _check_action_fields(self, action):
@@ -157,7 +150,7 @@ class Computation:
             slot = {
                 "run": len(runs) + 1,
                 "arguments_hash": arguments_hash,
-                "code": code,
+                "program_sha256": hashlib.sha256(code.encode()).hexdigest(),
                 "design": deepcopy(design),
                 "observation_count": len(state["observations"]),
             }
@@ -168,9 +161,7 @@ class Computation:
         if "receipt" not in slot:
             self._checkpoint()
             try:
-                result = await asyncio.to_thread(
-                    script_sandbox.run_planning_program, code, deepcopy(request["payload"]), self.environment
-                )
+                result = await sandbox.run_program(code, request["payload"])
             except (ValueError, SyntaxError) as error:
                 result = {"returncode": 1, "stderr": str(error)}
             self._checkpoint()
@@ -285,6 +276,8 @@ class Computation:
             ):
                 return {
                     "run": slot["run"],
+                    "runtime": self.runtime_id,
+                    "program_sha256": slot["program_sha256"],
                     "request_hash": slot["request_hash"],
                     "plan_hash": plan_hash,
                     "revision": revision,

@@ -146,12 +146,12 @@ python smoke_downstream.py --base http://127.0.0.1:8000 --user downstream_test -
 | 请求参数 | 服务端处理 |
 | --- | --- |
 | 省略 `public_egress_authorized` 或传 `false` | 在本机按技能名称和关键词生成基础连线，不请求模型。 |
-| 传 `public_egress_authorized=true`，省略 `max_planning_requests` 或传 `1` | 把公开描述和允许使用的技能一次交给模型。只请求一次，在本机隔离容器计算任务图，检查通过后返回。 |
+| 传 `public_egress_authorized=true`，省略 `max_planning_requests` 或传 `1` | 把公开描述和允许使用的技能一次交给模型。只请求一次，在服务端的内存隔离环境中计算任务图，检查通过后返回。 |
 | 传 `public_egress_authorized=true`，并设置 `max_planning_requests=2` 至 `8` | 规划器先看技能摘要，按需读取详情、咨询、检查和修订。确认方案后返回。参数是包含咨询在内的总请求上限。若希望有余量修正错误，可设为 `5`。 |
 
 两种模型请求方式的整次草稿费用上限均为 1 元。返回图中的每个处理节点已绑定具体的智能体和技能版本。输入节点 `input` 指日后执行时提供的资料，生成草稿时无需发送原件。
 
-模型规划失败会返回错误，不自动改用本地规则。422 的 `invalid_draft_plan` 表示模型返回的图不符合要求，`no_skill` 表示没有可用技能，`budget_exhausted` 表示预算不足。503 的 `planning_sandbox_unavailable` 表示服务端要先[准备本机隔离环境](SCRIPT_SANDBOX.md)。其他 503 请检查模型配置、服务或离线策略。重复请求可能重新计费。
+模型规划失败会返回错误，不自动改用本地规则。422 的 `invalid_draft_plan` 表示模型返回的图不符合要求，`no_skill` 表示没有可用技能，`budget_exhausted` 表示预算不足。503 的 `planning_sandbox_unavailable` 表示服务端的[流程计算组件](SCRIPT_SANDBOX.md)无法启动，请由服务端检查项目依赖。调用方无需准备容器或镜像。其他 503 请检查模型配置、服务或离线策略。重复请求可能重新计费。
 
 核对节点和连线后以 `POST /v1/workflows` 保存并发布首版，拿到 id 和 version。用 `GET /v1/workflows/{workflow_id}?include=skills` 读取，使用 `PUT /v1/workflows/{workflow_id}` 提交包含原 version 的完整编辑图。流程发布后在系统内复用。执行时使用业务请求指定的工作空间，重新检查成员与资料授权，不能通过共享流程读取其他空间的数据。流程记录保留历史版本。重复提交旧版号应返回 409。平台的“流程与经验”可查看下游技能流程，修改通过 V1 接口完成。
 

@@ -4,11 +4,11 @@
 
 ## 流程生成环境
 
-自主任务生成新流程和下游授权模型草稿共用这个环境。API 和 Worker 所在机器都要有可用环境。平台优先使用下面已配置并通过验证的 Podman。否则自动检查本机 Docker 的 Linux 容器服务。Windows 使用 Docker Desktop 的本机命名管道，Linux 使用本机 Docker 套接字。运行时不连接远程 Docker，也不下载镜像。
+自主任务生成新流程和下游授权模型草稿共用项目里的规划器。API 和 Worker 的默认 Python 依赖包含 PyEryx 及其 WebAssembly Python 运行时。首次安装按 `uv.lock` 准备，已有环境可以执行 `uv sync --frozen --inexact` 补齐。运行时无需容器服务、镜像或额外的 Python 安装。离线部署要把目标平台的 `pyeryx` 和 `eryx-run` 安装包一起带上。
 
-在可信的联网准备机获取并核对 `python:3.12-slim`。离线移交可以用 `docker save -o planning-python.tar python:3.12-slim` 导出，接收方核对后执行 `docker load -i planning-python.tar`。启动 Docker 后用 `docker image inspect python:3.12-slim` 确认镜像已存在。也可使用已安装的 `mirror.gcr.io/library/python:3.12-slim` 或通过服务端环境变量 `HANGZHI_PLANNING_IMAGE` 指定可信的本机 Linux Python 镜像。
+每次计算使用独立的内存环境，只传入任务说明、能力目录、本轮选择的资料片段、方案参数和输出要求。程序无法直接访问主机文件、环境变量或网络。每次计算最多 15 秒，限制计算量、256 MiB 内存和 128 KiB 输出。程序退出、超时或取消时释放这次计算的临时文件。运行时共享的标准库和编译缓存保留供下次使用。
 
-每次计算都在临时容器内进行，禁用网络，不挂载宿主文件、不传模型密钥。程序只能根据提供的规划输入生成流程。运行限制为 1 核、256 MB 内存和 32 个进程。未准备好时会提示启动服务或导入镜像。修复后可以重试。业务数据处理的 `script.execute` 仍须单独配置并授权。
+规划中的临时回复用于继续修订和中断接手。方案确认后释放这份临时上下文，接手时复核已保存的计算结果。任务历史保留流程版本、检查与修订、所选方案、备选方案、执行和产物。取消或失败也保留已经完成的规划步骤。业务数据处理工具 `script.execute` 另行配置和授权，它的脚本版本、调用和产物按原规则保存。
 
 ## 新增工具
 

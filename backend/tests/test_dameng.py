@@ -369,7 +369,6 @@ async def test_dm8_reclaims_planning_session_without_reissuing_saved_model_calls
     monkeypatch.setenv("DEEPSEEK_API_KEY_ZX", "unused-synthetic")
     monkeypatch.setenv("HANGZHI_MODEL_ROUTE", "deepseek")
     monkeypatch.delenv("HANGZHI_OFFLINE", raising=False)
-    planning.sandbox(monkeypatch)
     project = service.create_project({"name": "DM 规划交接"}, actor, repo)
     issued = []
 
@@ -446,7 +445,11 @@ async def test_dm8_reclaims_planning_session_without_reissuing_saved_model_calls
     assert result["status"] == "succeeded", result.get("reason_code")
     assert "planning_checkpoint" not in result
     visible = task_cases.get(form["id"], actor, repo)
-    assert visible["plans"][-1]["computation"]["actions"] == ["compute_plan", "submit"]
+    proof = visible["plans"][-1]["computation"]
+    assert proof["actions"] == ["compute_plan", "submit"]
+    assert [step["tool"] for step in proof["activity"]] == proof["actions"]
+    assert proof["runtime"].startswith("pyeryx-") and visible["result"]["artifacts"]
+    assert "payload.json" not in json.dumps([visible, repo.get("tasks", result["id"])])
     assert issued == [
         "task_case_requirements",
         "task_case_planning",

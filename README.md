@@ -8,7 +8,7 @@
 
 ## 本机启动
 
-Windows 依赖就绪后双击 `start-hangzhi.bat`，或在项目根目录执行以下命令。启动器按需构建前端，启动 API 和独立 Worker。已配置本机 DM8 开发实例时会识别或启动该实例。新机器没有配置数据库时先使用本机 SQLite。指定了达梦连接的部署只连接原库。
+Windows x64 上安装 Python 3.12 或 3.13（含 pip）或 uv，下载完整仓库后双击 `start-hangzhi.bat`，也可以在项目根目录执行以下命令。首次联网启动会按锁文件准备 Python 依赖并构建前端。缺少 uv、Node.js 或 npm 时，启动器会在项目内准备所需工具。以后复用已有环境，启动 API 和独立 Worker。已配置本机 DM8 开发实例时会识别或启动该实例。新机器没有配置数据库时先使用本机 SQLite。指定了达梦连接的部署只连接原库。
 
 ```powershell
 ./scripts/start.ps1 -BuildIfNeeded
@@ -16,13 +16,15 @@ Windows 依赖就绪后双击 `start-hangzhi.bat`，或在项目根目录执行�
 
 在线任务默认自动选择可用模型。只用 DeepSeek 时在服务端设置 `DEEPSEEK_API_KEY_ZX` 即可。若同时配置了自部署千问，自动模式优先使用可用的千问服务，故障时切到 DeepSeek。只允许内网处理的环境请指定 `-ModelRoute intranet`。本次只用 Flash 可指定 `-DeepSeek`。详见[模型运行说明](docs/MODEL_API.md)。
 
-使用自然语言生成新流程前，先启动本机 Docker 的 Linux 容器服务并备好 `python:3.12-slim` 镜像，或使用已配置的 Podman。详见[隔离环境准备](docs/SCRIPT_SANDBOX.md)。打开工作台、浏览资产和使用已有固定流程无需为规划启动容器。
+首次启动后打开 [http://127.0.0.1:8000](http://127.0.0.1:8000)。新库可以通过 `HANGZHI_ADMIN_PASSWORD` 设置初始密码。未指定时，初始登录信息保存在私有文件 `.local/bootstrap-admin.json`。仓库不含个人账号、历史任务、资料、模型密钥和费用记录。搬迁已有数据请参阅[运行与恢复](docs/OPERATIONS.md)。
+
+智能体、场景、技能和规划器随仓库提供。规划器在[本机内存隔离环境](docs/SCRIPT_SANDBOX.md)中计算流程，无需 Docker、Podman 或指定镜像。生成新流程仍需要可用模型。任务完成后，打开任务详情的“规划、执行与审核记录 → 任务流程 → 查看规划过程”，可以回看每次计算和检查结果。
 
 后续隔离部署执行 `./scripts/start.ps1 -SkipBuild -Offline`，也可由部署环境指定 `HANGZHI_OFFLINE=true`。切换时先停 API 和 Worker，再按目标策略启动。已在环境中设置离线时，可显式用 `-Offline:$false` 启动受控云模式。“设置”显示当前模型、选择原因和服务状态。
 
 用例审核未通过时，详情页的“流程调整记录”展示具体失败原因、采用的操作和复核结果。跨任务自动维护可在 Windows 启动时加 `-AutoImprove`；“评测与改进”显示在线 Worker 的实际开关。独立留出资料的重放达到晋升门槛后，后续任务才使用新版本。
 
-新机器准备 Python 3.12 和 Node.js 22。正式部署另需授权的达梦实例和连接凭据。联网准备机可执行下列操作。目标机器从内网或介质安装经核对的依赖，使用专用达梦应用 schema。初始化、连接检查和迁移步骤见[达梦运行手册](docs/DAMENG.md)。
+手动准备正式部署时，可在联网准备机上使用 Python 3.12、uv 和 Node.js 22 或 24 执行以下命令。正式部署另需授权的达梦实例和连接凭据。目标机器从内网或介质安装经核对的依赖，使用专用达梦应用 schema。初始化、连接检查和迁移步骤见[达梦运行手册](docs/DAMENG.md)。
 
 ```powershell
 uv sync --frozen --all-extras --python 3.12
@@ -31,7 +33,7 @@ npm.cmd --prefix frontend run build
 ./scripts/start.ps1 -DmUrlFile <本机私有连接文件> -SkipBuild
 ```
 
-已有账号沿用原角色。新注册的提问用户为 requester，需要管理员为其分配项目。新身份库可事先设置 `HANGZHI_ADMIN_PASSWORD`，否则随机初始凭据保存在忽略的 `.local/bootstrap-admin.json`。停服使用 `./scripts/stop.ps1`。
+已有账号沿用原角色。新注册的提问用户为 requester，需要管理员为其分配项目。停服使用 `./scripts/stop.ps1`。
 
 ## 已实现能力
 

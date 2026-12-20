@@ -21,7 +21,6 @@ db = fixtures.db
 
 
 def gateway(monkeypatch, tool_ids=None, rejected_goals=()):
-    planning.sandbox(monkeypatch)
 
     async def complete(prompt, *, purpose, **kwargs):
         execution = runtime.context()

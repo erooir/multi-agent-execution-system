@@ -5,6 +5,9 @@
 | 组件 | 当前锁定版本 | 声明许可 |
 | --- | --- | --- |
 | Agno | 3.0.10 | Apache-2.0 |
+| pyeryx / eryx-run（本地流程计算） | 0.17.1 / 0.5.0 | MIT 或 Apache-2.0 |
+| nodejs-wheel-binaries（缺少本机 Node.js 时构建前端） | 24.19.0 | MIT，另见随包分发说明 |
+| uv（Windows 缺少安装器时在项目内准备） | 0.12.15 | MIT 或 Apache-2.0 |
 | FastAPI | 0.141.1 | MIT |
 | Uvicorn | 0.53.0 | BSD-3-Clause |
 | SQLAlchemy | 2.0.54 | MIT |
@@ -32,7 +35,7 @@ Agno 运行时自托管，不依赖官方云控制台。用例双模式直接复
 
 ### Windows CPU 离线交付（2026-11-02 云端基线记录）
 
-以下是云端基线的既有验收，不自动覆盖本次新增的 MCP 2、FastMCP、RapidOCR、DDGS 和 JSON Schema 依赖闭包；合并版本必须重新导出并断网复验。
+以下是云端基线的既有验收，不自动覆盖本次新增的 PyEryx、MCP 2、FastMCP、RapidOCR、DDGS 和 JSON Schema 依赖闭包；合并版本必须重新导出并断网复验。
 
 本机准备位置为 `E:/HangzhiPlatform/offline-win312`。其中 `requirements.txt` 由 `uv export --frozen --all-extras --no-dev --no-emit-project --format requirements-txt` 从仓库锁文件导出，`wheelhouse/` 有 **91 个 wheel**。已在独立 Windows x64 / CPython 3.12 CPU 环境使用 `--offline --no-index` 完成安装验证。这个集合包含 dameng、speech、language、vision 和应用依赖；浏览器、前端构建工具、uv/Python 本体、数据库服务、模型权重和原生程序不是这 91 个 wheel 的一部分。
 

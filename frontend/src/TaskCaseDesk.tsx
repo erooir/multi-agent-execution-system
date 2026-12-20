@@ -1325,9 +1325,12 @@ function Execution({ task }: { task: TaskCase }) {
         <p className="taskcase-muted">
           这里可以查看处理步骤、每步的分工和最后的审核结果。
         </p>
-        {!plans.length && !agents.length && !review && (
-          <p>资料就绪后会生成流程，开始执行后可以在这里查看进度。</p>
-        )}
+        {!plans.length &&
+          !agents.length &&
+          !review &&
+          !processing.some((run) => run.planning) && (
+            <p>资料就绪后会生成流程，开始执行后可以在这里查看进度。</p>
+          )}
         {!!task.runs?.length && (
           <div className="taskcase-execution-section">
             <h3>实际执行阶段</h3>
@@ -1353,7 +1356,11 @@ function Execution({ task }: { task: TaskCase }) {
             </ol>
           </div>
         )}
-        <ExecutionPlanHistory plans={plans} capabilities={capabilities} />
+        <ExecutionPlanHistory
+          plans={plans}
+          runs={processing}
+          capabilities={capabilities}
+        />
         {!!agents.length && (
           <div className="taskcase-execution-section">
             <h3>实际参与的智能体</h3>

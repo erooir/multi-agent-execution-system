@@ -110,6 +110,7 @@ def task_run_detail(case_id: str, task_id: str, user: dict = signed_in):
             "instances": tx.list("instances", task["project_id"], task_id=task_id),
             "tool_calls": task.get("tool_calls", []),
             "repair_history": task.get("repair_history", []),
+            **({"planning": task["unfinished_planning"]} if task.get("unfinished_planning") else {}),
             "result": task.get("result"),
             "plans": tx.list("plan_versions", task["project_id"], task_id=task_id),
         }

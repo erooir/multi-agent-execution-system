@@ -21,7 +21,6 @@ REQUESTER = {"id": "task_customer", "username": "task_customer", "role": "reques
 
 
 def setup(db, monkeypatch):
-    planning.sandbox(monkeypatch)
     p = project(db)
     db.put("projects", {**p, "members": [ADMIN["id"], REQUESTER["id"]]})
     with auth.store.transaction() as tx:
@@ -292,6 +291,8 @@ async def test_no_data_task_real_worker_plans_and_reviews_with_bounded_gateway_m
             m.setattr(runtime.Execution, "update", take_over)
             saved = await drain(db, "first-worker")
         assert saved.get("planning_checkpoint") and not saved.get("in_flight")
+        if interrupt == "planning.submitted":
+            assert "payload.json" not in json.dumps(saved["planning_checkpoint"])
         assert "planning_checkpoint" not in service.safe_task(saved)
         interim = task_cases.get(first["id"], REQUESTER, db)
         assert "planning_checkpoint" not in str(interim) and "compute_runs" not in str(interim)
@@ -309,7 +310,21 @@ async def test_no_data_task_real_worker_plans_and_reviews_with_bounded_gateway_m
     ]
     assert len(detail["plans"]) == 2 and len(detail["runs"]) == 2
     assert detail["plans"][0]["phase"] == "requirements"
-    assert detail["plans"][1]["computation"]["run"] == 1
+    proof = detail["plans"][1]["computation"]
+    assert proof["run"] == 1 and proof["runtime"].startswith("pyeryx-")
+    assert [a["tool"] for a in proof["activity"]] == ["compute_plan", "submit"]
+    assert proof["activity"][-1]["status"] == "COMMITTED"
+    assert not any("payload.json" in json.dumps(row) for row in (run, detail))
+    # Reopen from the original database, including the actual plan, review and delivered artifact.
+    app = application()
+    app.dependency_overrides[auth.get_current_user] = lambda: REQUESTER
+    with TestClient(app) as client:
+        path = f"/api/v2/task-cases/{first['id']}"
+        reopened = client.get(path).raise_for_status().json()
+        assert reopened["plans"] == detail["plans"] and reopened["result"] == detail["result"]
+        replay = client.get(path + "/runs/" + run["id"]).raise_for_status().json()
+        assert replay["plans"][-1]["computation"] == proof
+        assert replay["nodes"] and replay["review"]["passed"] and replay["result"]["artifacts"]
     assert len(db.list("workflows", p["id"], task_case_id=first["id"])) == 1
     assert len(db.list("agents", p["id"], task_case_id=first["id"])) == 1
     assert detail["trace"]["agents"][0]["scope"] == "task"
@@ -321,6 +336,63 @@ async def test_no_data_task_real_worker_plans_and_reviews_with_bounded_gateway_m
         assert detail["trace"]["capability_names"]["data.list_sources"] != "data.list_sources"
     with pytest.raises(service.DomainError):
         service.create_task({**run["request"], "idempotency_key": "reuse-private-agent"}, ADMIN, db)
+
+
+@pytest.mark.parametrize("released", [True, False])
+async def test_cancelled_planning_keeps_checked_candidate_without_program(db, monkeypatch, released):
+    p = setup(db, monkeypatch)
+    case = create(db, p, goal="用例子解释递归", public_egress_authorized=True)
+
+    async def complete(prompt, *, purpose, **kwargs):
+        request = (
+            no_data_analysis()
+            if purpose == "task_case_requirements"
+            else {
+                "rationale": "解释概念",
+                "missing_data": [],
+                "steps": [
+                    {
+                        "label": "解释递归",
+                        "instructions": "解释递归，提供一个例子。",
+                        "success_criteria": ["包含例子"],
+                    }
+                ],
+            }
+        )
+        return {"text": json.dumps(planning.reply(prompt, request)), "model": "test", "request_id": purpose}
+
+    update = runtime.Execution.update
+
+    def cancel(self, event_type, payload=None, **changes):
+        result = update(self, event_type, payload, **changes)
+        if event_type == "planning.checked":
+            if released:
+                raise runtime.LeaseLost("released for cancellation")
+            service.cancel_task(self.task["id"], ADMIN, db)
+        return result
+
+    monkeypatch.setattr(runtime.model_gateway, "complete", complete)
+    monkeypatch.setattr(runtime.Execution, "update", cancel)
+    task_cases.start(case["id"], REQUESTER, db)
+    run = await drain(db, "cancel-test")
+    if released:
+        assert run.get("planning_checkpoint")
+        db.put("tasks", {**run, "lease_owner": None, "lease_until": 0})
+        service.cancel_task(run["id"], ADMIN, db)
+    saved = db.get("tasks", run["id"])
+    assert saved["status"] == "cancelled"
+    assert "planning_checkpoint" not in saved and "payload.json" not in json.dumps(saved)
+    detail = task_cases.get(case["id"], REQUESTER, db)
+    history = detail["runs"][-1]["planning"]
+    assert history["calls"] == history["runs"] == 1
+    # A still-leased worker completes the current observation before noticing
+    # cancellation. A released worker never reaches that point.
+    assert history["activity"][-1]["status"] == (
+        "INTERRUPTED" if released else "DETAILS_AVAILABLE_REVIEW_BEFORE_COMMIT"
+    )
+    assert history["candidates"][0]["graph"]["nodes"]
+    record = task_case_api.task_run_detail(case["id"], run["id"], REQUESTER)
+    assert record["planning"] == history and not record["nodes"]
 
 
 async def test_generic_failed_review_changes_plan_and_records_before_after(db, monkeypatch):
@@ -816,6 +888,12 @@ async def test_invalid_plan_is_audited_and_only_gets_bounded_corrections(db, mon
         final_plan = next(plan for plan in detail["plans"] if plan.get("rejected_attempts"))
         assert final_plan["rejected_attempts"] == [rejected[0]["id"]]
         assert final_plan["proposed_plan"]["steps"][0]["tool_ids"] == []
+        assert final_plan["computation"]["activity"][0]["issues"] == ["unknown_tool"]
+    else:
+        history = detail["runs"][-1]["planning"]
+        assert history["runs"] == 4 and history["activity"][-1]["issues"] == ["unknown_tool"]
+        assert "unfinished_planning" not in service.safe_task(run)
+    assert "planning_checkpoint" not in run and "payload.json" not in json.dumps(detail)
 
 
 async def test_two_nodes_reuse_actual_calculation_without_repeating_tool_call(db, monkeypatch):
@@ -1341,9 +1419,13 @@ async def test_missing_data_countercheck_uses_profiles_and_preserves_real_blocke
     assert run["data_gap_review_used"]
     initial = next(plan for plan in detail["plans"] if plan["status"] == "requires_data")
     assert initial["proposed_plan"]["missing_data"] == claimed and initial["raw_response"]
+    assert initial["computation"]["activity"][-1]["status"] == "COMMITTED"
+    assert "planning_checkpoint" not in run and "unfinished_planning" not in run
+    assert "payload.json" not in json.dumps(detail)
     if genuine_gap:
         assert run["status"] == "failed" and detail["status"] == "awaiting_data"
         assert detail["missing"] == claimed and not executions
+        assert detail["plans"][-1]["computation"]["runs"] == 1
     else:
         assert run["status"] == "succeeded" and executions == ["actual_profile"]
         accepted = next(plan for plan in detail["plans"] if plan.get("data_gap_review_plans"))
@@ -1462,8 +1544,8 @@ def test_failed_materials_batch_rolls_back_files_as_well_as_records(tmp_path, db
     assert not db.list("data_assets", p["id"])
 
 
-async def test_recover_missing_container_retries_same_materials_and_remaining_budget_once(db, monkeypatch):
-    from backend.app.platform import script_sandbox
+async def test_recover_missing_dependency_retries_same_materials_and_remaining_budget_once(db, monkeypatch):
+    from backend.app.platform.planning import sandbox
 
     p = setup(db, monkeypatch)
     first = create(db, p, goal="给新同学写一段欢迎辞", public_egress_authorized=True)
@@ -1476,9 +1558,9 @@ async def test_recover_missing_container_retries_same_materials_and_remaining_bu
     monkeypatch.setattr(runtime.model_gateway, "complete", complete)
 
     def unavailable():
-        raise script_sandbox.PlanningUnavailable("请启动本机容器服务。")
+        raise sandbox.PlanningUnavailable("请重新安装项目依赖。")
 
-    monkeypatch.setattr(script_sandbox, "planning_environment", unavailable)
+    monkeypatch.setattr(sandbox, "prepare", unavailable)
     failed = await drain(db, "offline-worker")
     assert failed["status"] == "failed" and failed["reason_code"] == "planning_sandbox_unavailable"
     assert calls == ["task_case_requirements"]

@@ -14,9 +14,6 @@ $projectRoot = Split-Path -Parent $PSScriptRoot
 $localDirectory = Join-Path $projectRoot '.local'
 New-Item -ItemType Directory -Path $localDirectory -Force | Out-Null
 $pythonExecutable = Get-PlatformPython -Root $projectRoot
-if (-not (Test-Path -LiteralPath $pythonExecutable)) {
-    throw 'Python environment is missing. Provision locked dependencies offline before starting the platform.'
-}
 # The launcher runs in the caller's shell. Restore its environment even on failure.
 $originalEnvironment = [Environment]::GetEnvironmentVariables('Process')
 if ($DeepSeek) { $ModelRoute = 'deepseek' }
@@ -26,7 +23,13 @@ Set-Location -LiteralPath $projectRoot
 # Read .env as data, never as executable PowerShell. Capture JSON privately.
 # Python literals use single quotes so Windows PowerShell 5.1 preserves them.
 $envFile = Join-Path $projectRoot '.env'
-if ($env:PYTHON_DOTENV_DISABLED -notin @('1','true') -and (Test-Path -LiteralPath $envFile)) {
+$loadEnv = $env:PYTHON_DOTENV_DISABLED -notin @('1','true') -and (Test-Path -LiteralPath $envFile)
+# Honor an offline installation even before python-dotenv is available.
+if ($loadEnv -and -not $PSBoundParameters.ContainsKey('Offline') -and -not $env:HANGZHI_OFFLINE) {
+    $Offline = Select-String -LiteralPath $envFile -Quiet -Encoding UTF8 -Pattern '^\s*(?:export\s+)?[''"]?HANGZHI_OFFLINE[''"]?\s*=\s*[''"]?true\b'
+}
+& (Join-Path $PSScriptRoot 'prepare_runtime.ps1') -PythonExecutable $pythonExecutable -Offline:$Offline -SkipBuild:$SkipBuild -BuildIfNeeded:$BuildIfNeeded
+if ($loadEnv) {
     $envJson = & $pythonExecutable -c 'import json; from dotenv import dotenv_values; print(json.dumps(dotenv_values(''.env'', interpolate=False, encoding=''utf-8-sig'')))'
     if ($LASTEXITCODE -ne 0) { throw 'Cannot load .env; verify the locked Python environment.' }
     $envValues = $envJson | ConvertFrom-Json
@@ -121,19 +124,6 @@ $profile += '|' + ($modelProfile -join '|')
 $sha = [System.Security.Cryptography.SHA256]::Create()
 try { $profileId = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($profile))).Replace('-','').ToLowerInvariant() } finally { $sha.Dispose() }
 Remove-Variable profile, modelProfile
-if ($BuildIfNeeded -and (Test-Path -LiteralPath 'frontend/dist/index.html')) {
-    $builtAt = (Get-Item -LiteralPath 'frontend/dist/index.html').LastWriteTimeUtc
-    $SkipBuild = -not (Get-ChildItem -Path 'frontend/src','frontend/index.html','frontend/package.json','frontend/vite.config.ts' -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTimeUtc -gt $builtAt } | Select-Object -First 1)
-}
-if (-not $SkipBuild) {
-    Push-Location (Join-Path $projectRoot 'frontend')
-    try {
-        if (-not (Test-Path -LiteralPath 'node_modules')) { throw 'Frontend build dependencies are not prepared. Use the offline build or provision them before startup.' }
-        & npm.cmd run build
-        if ($LASTEXITCODE -ne 0) { throw 'Frontend build failed' }
-    } finally { Pop-Location }
-}
-if (-not (Test-Path -LiteralPath (Join-Path $projectRoot 'frontend/dist/index.html'))) { throw 'Build frontend before using -SkipBuild' }
 $env:AGNO_TELEMETRY = 'false'
 . (Join-Path $PSScriptRoot 'enable_case_media.ps1')
 $serverState = Join-Path $localDirectory 'server.json'

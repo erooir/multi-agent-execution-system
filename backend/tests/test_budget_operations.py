@@ -135,6 +135,20 @@ def test_release_package_marks_unverified_offline_and_has_hashes(tmp_path, monke
         assert not any("budget.sqlite3" in name for name in archive.namelist())
 
 
+def test_offline_context_requires_the_local_planner_and_its_python_dependency(tmp_path):
+    from scripts.offline_package import REQUIRED_WHEELS, clean_requirements
+
+    names = REQUIRED_WHEELS | {"pyeryx", "eryx-run"}
+    digest = "a" * 64
+    requirements = tmp_path / "requirements.txt"
+    requirements.write_text("".join(f"{name}==1\n--hash=sha256:{digest}\n" for name in names))
+    wheels = {name: (tmp_path / (name.replace("-", "_") + "-1-py3-none-any.whl"), digest) for name in names}
+    assert b"pyeryx==" in clean_requirements(requirements, wheels.values())
+    for missing in ("pyeryx", "eryx-run"):
+        with pytest.raises(ValueError, match="wheelhouse"):
+            clean_requirements(requirements, [v for k, v in wheels.items() if k != missing])
+
+
 def test_packaging_only_includes_current_ui_and_shipped_config(tmp_path):
     from scripts.offline_package import public_frontend
 

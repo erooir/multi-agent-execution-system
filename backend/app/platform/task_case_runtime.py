@@ -7,8 +7,8 @@ from . import service as s
 from .planning import construct
 from .planning.actions import ToolError
 from .planning.graph import review_graph
+from .planning.sandbox import PlanningUnavailable
 from .planning.session import MAX_TURNS
-from .script_sandbox import PlanningUnavailable
 from .task_cases import _save_scoped_agent
 from .tool_registry import catalog, validate_frozen
 from .workflow_learning import frozen_components, prior_experience, publication, reused_plan
@@ -17,7 +17,9 @@ from .workflow_learning import frozen_components, prior_experience, publication,
 PHASE_SIZE = MAX_TURNS + 1
 
 
-def record_plan_attempt(execution, response, model_plan, errors, revision, attempt, status="rejected"):
+def record_plan_attempt(
+    execution, response, model_plan, errors, revision, attempt, status="rejected", *, computation=None
+):
     """Keep failed planning evidence immutable; do not silently replace the rejected plan."""
     with execution.repository.transaction() as tx:
         task = execution.check(tx)
@@ -39,12 +41,18 @@ def record_plan_attempt(execution, response, model_plan, errors, revision, attem
             "request_id": response.get("request_id"),
             "raw_response": response.get("text"),
             "proposed_plan": model_plan,
+            **({"computation": computation} if computation else {}),
             "steps": (model_plan or {}).get("steps", []),
             "validation_errors": errors,
             "input_checksums": {a["id"]: a["checksum"] for a in execution.inputs},
         }
         row["checksum"] = s.digest(row)
         tx.put("plan_versions", row)
+        if computation and task.get("planning_checkpoint"):
+            # Preserve restart data until the worker advances or finishes. The
+            # durable version already contains this round's activity.
+            task["planning_checkpoint"]["recorded"] = key
+            tx.put("tasks", task)
         tx.event(
             task["id"],
             "plan.rejected" if errors else "plan.requires_data",
@@ -171,7 +179,7 @@ async def plan_execution(execution, *, revision=0):
                 execution.update(
                     "planning." + stage,
                     {
-                        "turn": journal["turn"] + int(bool(journal["pending"])),
+                        "turn": len(journal["events"]) + int(bool(journal["pending"])),
                         "draft_revision": journal["workspace"]["revision"],
                     },
                     planning_checkpoint=checkpoint,
@@ -266,6 +274,7 @@ async def plan_execution(execution, *, revision=0):
                         "calls",
                         "tokens",
                         "actions",
+                        "activity",
                         "source_reads",
                         "advice_received",
                         "runs",
@@ -276,7 +285,9 @@ async def plan_execution(execution, *, revision=0):
             }
             if not model_plan["missing_data"] or phase or current.get("data_gap_review_used"):
                 break
-            record_plan_attempt(execution, response, raw_plan, [], revision, PHASE_SIZE, "requires_data")
+            record_plan_attempt(
+                execution, response, raw_plan, [], revision, PHASE_SIZE, "requires_data", computation=proof
+            )
             prior_gap = execution.repository.get("plan_versions", gap_id)
             execution.update(
                 "plan.data_gap_review_started",
@@ -285,7 +296,9 @@ async def plan_execution(execution, *, revision=0):
                 planning_checkpoint=None,
             )
     if model_plan["missing_data"]:
-        record_plan_attempt(execution, response, raw_plan, [], revision, 2 * PHASE_SIZE, "requires_data")
+        record_plan_attempt(
+            execution, response, raw_plan, [], revision, 2 * PHASE_SIZE, "requires_data", computation=proof
+        )
         with execution.repository.transaction() as tx:
             task = execution.check(tx)
             row = tx.get("task_cases", task["task_case_id"], for_update=True)

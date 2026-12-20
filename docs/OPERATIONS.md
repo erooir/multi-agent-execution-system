@@ -8,11 +8,17 @@ API、Worker 和备份脚本按相同顺序确定费用账本位置。优先使�
 
 当前正式部署请使用[达梦初始化、迁移和恢复手册](DAMENG.md)。下文注明日期的 PostgreSQL/SQLite 验证记录仅用于历史环境。
 
+Windows 首次联网启动会在项目内安装缺少的依赖。已有 `.local/platform-python.txt` 指向其他环境时，请在该环境单独安装锁定依赖。离线机器可以使用预装环境和已构建的 `frontend/dist`，执行 `./scripts/start.ps1 -SkipBuild -Offline`。离线模式只使用预装文件或现有安装缓存，不联网补装。重启前请先运行 `./scripts/stop.ps1`。已有的媒体目录和达梦开发实例优先按原有显式路径使用，其次查找项目下的目录。旧版 E 盘安装仍可识别，新电脑无需创建这些目录。
+
+升级前先让正在规划的旧任务结束，旧计算环境留下的中途进度无法保证跨版本接续。已完成的流程版本和执行记录仍可回看。从原来按空间管理资产的版本首次升级时，系统会[一次性调整资产归属](DAMENG.md)，保留编号、版本和任务资料的访问范围。请提前备份原库及文件。
+
 ## 运行边界
 
 日常用户在首页填写任务要求，点击工作台“新建任务”也会来到这里。自助注册只创建任务账号。管理员在“设置 → 空间与成员”分配可用空间。以后可在空间右侧菜单里改名或管理成员。移除成员或调整角色后原权限不再生效。
 
-系统目录随服务初始化。新建工作空间只创建空间本身，空间使用的智能体、技能、工具和流程编号在全平台保持一致。完整搬迁时恢复业务库和对应的文件目录。只迁移通用配置时，由管理员在“设置 → 系统资产”中导出，目标平台选择文件检查后导入。重复导入相同内容不会生成第二套定义。草稿、用户、资料、历史任务、HTTP/MCP 连接及密钥不随配置导出。应在目标环境重新配置外部服务，再按导入清单复核依赖。
+系统目录随服务初始化。新建工作空间只创建空间本身，空间使用的智能体、技能、工具和流程编号在全平台保持一致。其他人下载仓库即可获得内置资产，无需复制原机器的数据。
+
+业务库指平台保存工作空间、任务、对话、流程版本、执行记录和审核结果的数据库。本机默认用 SQLite，已配置达梦的部署用 DM8。换机后要继续查看原任务，需要恢复这份数据库和对应的附件、产物目录，并按上文迁移费用账本。只迁移通用配置时，由管理员在“设置 → 系统资产”中导出，目标平台选择文件检查后导入。重复导入相同内容不会生成第二套定义。草稿、用户、资料、历史任务、HTTP/MCP 连接及密钥不随配置导出。应在目标环境重新配置外部服务，再按导入清单复核依赖。
 
 公开测试环境可使用 `./scripts/start.ps1 -SkipBuild -QuestionPublicEgress`，也可在忽略目录的 `.local/question-public-egress.txt` 保存 `true`。这项部署策略只允许系统在选定资料均已明确获准公开外发时，经统一网关使用公开资料取证。单次问题受任务预算和历史账本共同约束，`-Offline` 会关闭外发。普通用户不选择模型或修改策略。
 
@@ -146,7 +152,7 @@ ARM64 用 `linux-aarch64-python3.12`。上下文只含已审核的 backend 应�
 | HANGZHI_REFERENCE_DIR | /mnt/hangzhi-reference，只读 | 部署人员核验并登记的 reference-batches.json。可在管理环境运行 `python -m scripts.register_reference_batches`，将输出指向此私有目录；同批复制历史。API/Worker 只读。无可信清单不能判定参考批次成功。 |
 | HANGZHI_MEDIA_DIR | /mnt/hangzhi-media，只读 | 经授权私下迁移的词库、ASR/翻译模型，保留相对目录层级。可挂已存在的空目录进行无媒体的验证，此时相应媒体能力不可用。 |
 
-Windows 准备目录 `E:/Hangzhi/offline-media` 中可移植的是与目标组件匹配且获准迁移的 `runtime/share/tessdata`、`models/whisper-base` 和 `translation/translate-{en_zh,ru_en}-1_9`。将这些数据放入 **Linux 宿主自己的 HANGZHI_MEDIA_DIR**，不用 E 盘绝对路径作为容器内路径。Tesseract、FFmpeg、ffprobe 和 DM 客户端要使用 Linux 发行版适配的程序/动态库；Compose 默认前三者位于 /usr/bin，可用 HANGZHI_CONTAINER_TESSERACT_PATH、HANGZHI_CONTAINER_FFMPEG_PATH、HANGZHI_CONTAINER_FFPROBE_PATH 调整容器内绝对路径。语言用 HANGZHI_OCR_LANG，默认 eng+rus；词库未知或缺失不会自动下载。API/Worker 需使用相同挂载和配置，避免受理时指纹与执行时不符。
+Windows 准备目录 `.local/offline-media`（可通过 `HANGZHI_MEDIA_HOME` 指定其他位置） 中可移植的是与目标组件匹配且获准迁移的 `runtime/share/tessdata`、`models/whisper-base` 和 `translation/translate-{en_zh,ru_en}-1_9`。将这些数据放入 **Linux 宿主自己的 HANGZHI_MEDIA_DIR**，不用 E 盘绝对路径作为容器内路径。Tesseract、FFmpeg、ffprobe 和 DM 客户端要使用 Linux 发行版适配的程序/动态库；Compose 默认前三者位于 /usr/bin，可用 HANGZHI_CONTAINER_TESSERACT_PATH、HANGZHI_CONTAINER_FFMPEG_PATH、HANGZHI_CONTAINER_FFPROBE_PATH 调整容器内绝对路径。语言用 HANGZHI_OCR_LANG，默认 eng+rus；词库未知或缺失不会自动下载。API/Worker 需使用相同挂载和配置，避免受理时指纹与执行时不符。
 
 1. 在 API 与 Worker 尚未运行时，按[DM8 初始化与迁移](DAMENG.md)在独立 schema 运行 `python -m scripts.dm_database init` / `check`。凭据仅由部署系统传入；不要展示含真实环境值的 compose config 或容器 inspect 输出。
 2. 在 Linux 主机用 `scripts/compose.yaml` 启动两个服务，检查回环地址 `127.0.0.1:8000/api/v2/health` 与 Worker 心跳。默认 `HANGZHI_OFFLINE=false`；如需云取证，私下提供 DEEPSEEK_API_KEY_ZX，必要时提供 HANGZHI_MODEL_PROXY。即使允许云网关，HF_HUB_OFFLINE=1、PROJ_NETWORK=OFF、Agno 遥测关闭，避免运行时抓取模型/地理资源。

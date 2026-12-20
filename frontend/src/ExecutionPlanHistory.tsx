@@ -157,14 +157,110 @@ function PlanSteps({
   );
 }
 
+const actionNames: Record<string, string> = {
+  set_focus: "确定本轮重点",
+  inspect_source: "查看资料内容",
+  inspect_table: "读取表格",
+  search_sources: "检索资料",
+  query_capabilities: "查找可用能力",
+  inspect_capability: "了解所选能力",
+  read_history: "回看之前的规划记录",
+  read_plan: "查看当前方案",
+  consult: "征求助手建议",
+  compute_plan: "计算流程",
+  check_plan: "检查流程",
+  read_candidates: "比较备选方案",
+  submit_candidate: "选用备选方案",
+  submit: "提交方案",
+};
+
+const outcomeNames: Record<string, string> = {
+  DETAILS_AVAILABLE_REVIEW_BEFORE_COMMIT: "等待核对所选能力",
+  ADVICE: "已收到建议",
+  NOT_CALLED: "本轮未调用助手",
+  INCOMPLETE: "未完成",
+  INTERRUPTED: "中途停止",
+  COMMITTED: "已确认方案",
+  UNKNOWN: "未找到",
+};
+
+type PlanningStep = {
+  tool: string;
+  run?: number;
+  status?: string;
+  issues?: string[];
+};
+
+function PlanningActivity({ record }: { record: Record<string, any> }) {
+  const activity: PlanningStep[] =
+    record.activity ?? record.actions?.map((tool: string) => ({ tool })) ?? [];
+  const alternatives: {
+    run: number;
+    graph: { nodes: { description: string }[] };
+  }[] =
+    record.candidates?.filter(
+      (row: Record<string, any>) => row.graph?.nodes?.length,
+    ) || [];
+  const counts = [
+    record.source_reads > 0 && `读取资料 ${record.source_reads} 次`,
+    record.advice_received > 0 && `获得助手建议 ${record.advice_received} 次`,
+  ].filter(Boolean);
+  return (
+    <>
+      <p className="taskcase-muted">
+        本轮规划请求模型 {record.calls} 次，计算流程 {record.runs} 次
+        {record.run ? `，采用第 ${record.run} 次计算的方案` : ""}。
+      </p>
+      {!!counts.length && (
+        <p className="taskcase-muted">{counts.join("，")}。</p>
+      )}
+      {(!!activity.length || !!alternatives.length) && (
+        <details className="taskcase-plan-validation">
+          <summary>查看规划过程</summary>
+          <ol>
+            {activity.map((step, index) => {
+              const title = step.run
+                ? `第 ${step.run} 次计算流程`
+                : actionNames[step.tool] || "整理规划要求";
+              const outcome = step.issues?.length
+                ? [
+                    ...new Set(
+                      step.issues.map(
+                        (code) => validationLabels[code] || "检查未通过",
+                      ),
+                    ),
+                  ].join("、")
+                : outcomeNames[step.status || ""];
+              return (
+                <li key={index}>
+                  {title}
+                  {outcome && ` · ${outcome}`}
+                </li>
+              );
+            })}
+          </ol>
+          {alternatives.map(({ run, graph }) => (
+            <p key={run}>
+              第 {run} 次计算的备选方案（未执行）　
+              {graph.nodes.map((n) => n.description).join("、")}
+            </p>
+          ))}
+        </details>
+      )}
+    </>
+  );
+}
+
 export default function ExecutionPlanHistory({
   plans,
+  runs,
   capabilities,
 }: {
   plans: Record<string, any>[];
+  runs: Record<string, any>[];
   capabilities: Map<string, string>;
 }) {
-  if (!plans.length) return null;
+  if (!plans.length && !runs.some((run) => run.planning)) return null;
   return (
     <div className="taskcase-execution-section">
       <h3>任务流程</h3>
@@ -204,24 +300,7 @@ export default function ExecutionPlanHistory({
             {requiresData && (
               <p className="taskcase-notice">资料不足，补齐后会重新规划。</p>
             )}
-            {proof && (
-              <p className="taskcase-muted">
-                本轮规划请求模型 {proof.calls} 次，计算流程 {proof.runs}{" "}
-                次，采用第 {proof.run} 次计算的方案。
-              </p>
-            )}
-            {(proof?.source_reads > 0 || proof?.advice_received > 0) && (
-              <p className="taskcase-muted">
-                {[
-                  proof.source_reads > 0 && `读取资料 ${proof.source_reads} 次`,
-                  proof.advice_received > 0 &&
-                    `获得助手建议 ${proof.advice_received} 次`,
-                ]
-                  .filter(Boolean)
-                  .join("，")}
-                。
-              </p>
-            )}
+            {proof && <PlanningActivity record={proof} />}
             {!!plan.validation_errors?.length && (
               <div className="taskcase-plan-validation">
                 <strong>未通过的原因</strong>
@@ -269,6 +348,19 @@ export default function ExecutionPlanHistory({
           </details>
         );
       })}
+      {runs.map(
+        (run, i) =>
+          run.planning && (
+            <details
+              className="taskcase-plan"
+              key={run.id}
+              open={i === runs.length - 1}
+            >
+              <summary>任务处理 {i + 1} · 规划中止，未执行本轮方案</summary>
+              <PlanningActivity record={run.planning} />
+            </details>
+          ),
+      )}
     </div>
   );
 }

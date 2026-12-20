@@ -34,8 +34,6 @@ def site(db, monkeypatch):
 def model_double(monkeypatch, source, delivery, *, missing=()):
     from backend.tests import planning_fixtures as planning
 
-    planning.sandbox(monkeypatch)
-
     async def complete(prompt, *, purpose, **kwargs):
         if purpose.startswith("task_case_"):
             data = {

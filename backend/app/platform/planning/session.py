@@ -12,7 +12,7 @@ from ..service import DomainError, digest
 from .actions import PublicSources, ToolError, build_registry
 from .computation import PLAN_CONTRACT, Computation, _unique_object
 from .disclosure import Disclosure, summary
-from .state import Workspace
+from .state import Workspace, planning_record
 
 MAX_COMPUTATIONS = 4
 MAX_REQUESTS = 8
@@ -87,7 +87,7 @@ class PlanningSession(Computation, Disclosure):
         task,
         catalog,
         adapter,
-        environment,
+        runtime_id,
         *,
         complete,
         purpose,
@@ -107,7 +107,7 @@ class PlanningSession(Computation, Disclosure):
         self.max_compute_runs, self.max_turns = max_compute_runs, max_turns
         self.progressive = progressive
         self.max_seconds, self.max_tokens = max_seconds, max_tokens
-        self.environment, self.adapter = environment, adapter
+        self.runtime_id, self.adapter = runtime_id, adapter
         self.complete, self.purpose = complete, purpose
         self._checkpoint = checkpoint or (lambda: None)
         self._store = save
@@ -142,7 +142,7 @@ class PlanningSession(Computation, Disclosure):
             {
                 "task": task,
                 "catalog": catalog,
-                "image": environment["image"],
+                "runtime": runtime_id,
                 "system": self.system,
                 "actions": self.registry.descriptions(),
                 "policy": candidate_policy,
@@ -154,7 +154,7 @@ class PlanningSession(Computation, Disclosure):
                 "catalog_view": self.catalog_view,
                 "pinned_sources": sorted(self.sources.inputs),
                 "purpose": purpose,
-                "version": 2,
+                "version": 3,
             }
         )
         self.journal = (
@@ -398,19 +398,13 @@ class PlanningSession(Computation, Disclosure):
             "submission_origin": origin,
             "model": reply.get("model"),
             "request_id": reply.get("request_id"),
-            "calls": self.journal["calls"],
+            **planning_record(self.journal, submission["plan_hash"]),
             "tokens": self.journal["tokens"],
             "actions": [e["tool"] for e in self.journal["events"] if e["tool"] in self.registry],
-            "source_reads": len(self.workspace.state["observations"]),
-            "advice_received": sum(
-                e["tool"] == "consult" and e["status"] == "ADVICE" for e in self.journal["events"]
-            ),
-            "runs": len(self.journal["compute_runs"]),
             "capability_reviews": {
                 k: v["details"]["evidence_sha256"]
                 for k, v in self.journal.get("capability_disclosures", {}).items()
             },
-            "candidates": self._read_candidates()["candidates"],
             "events": self.journal["events"],
         }
 
@@ -460,7 +454,7 @@ class PlanningSession(Computation, Disclosure):
             self.journal["last_response"] = metadata
             event = {
                 "turn": turn + 1,
-                "tool": tool if isinstance(tool, str) else "invalid_action",
+                "tool": tool if isinstance(tool, str) and tool in self.registry else "invalid_action",
                 "revision": self.workspace.revision,
                 "status": observation.get("status", "observed"),
                 **metadata,
@@ -517,5 +511,9 @@ class PlanningSession(Computation, Disclosure):
     def _commit(self, submission, origin):
         self.journal["origin"] = origin
         result = self._result(submission, origin)
+        # A committed run replays its verified receipts, never another model turn.
+        # Drop the transient prompt/reply buffer (including any malformed programs).
+        self.journal["pending"] = None
+        self.journal["messages"].clear()
         self._save("submitted")
         return result

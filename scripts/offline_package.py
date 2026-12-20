@@ -73,7 +73,9 @@ BUILD_SCRIPTS = {
     "scripts/publish_case_edition.py",
     "scripts/verify_casework_matrix.py",
 }
-CASE_EXTRAS = {
+REQUIRED_WHEELS = {
+    "pyeryx",
+    "eryx-run",
     "dmpython",
     "dmsqlalchemy",
     "faster-whisper",
@@ -192,16 +194,16 @@ def clean_requirements(path, wheels):
             selected[current] = True
             hashed.setdefault(current, set())
         items.append(body)
-    if not CASE_EXTRAS <= {p[0] for p in selected} or not all(hashed.values()):
-        raise ValueError("容器清单缺少必要的用例/DM依赖或哈希")
+    if not REQUIRED_WHEELS <= {p[0] for p in selected} or not all(hashed.values()):
+        raise ValueError("容器清单缺少规划器、用例或 DM 的依赖或哈希")
     wheel_packages = set()
     for wheel, sha in wheels:
         name, version, _, _ = parse_wheel_filename(wheel.name)
         if sha not in hashed.get((name, str(version)), set()):
             raise ValueError("wheel 与导出的 requirements 不匹配")
         wheel_packages.add(name)
-    if not CASE_EXTRAS <= wheel_packages:
-        raise ValueError("wheelhouse 缺少 DM/用例的可安装包")
+    if not REQUIRED_WHEELS <= wheel_packages:
+        raise ValueError("wheelhouse 缺少规划器、用例或 DM 的可安装包")
     encoded = ("\n".join(items) + "\n").encode("utf-8")
     if any(re.search(pattern, encoded) for pattern in SECRET_PATTERNS):
         raise ValueError("requirements 含疑似凭据")
@@ -237,6 +239,8 @@ def create_container_context(root, output, wheelhouse, requirements, target):
         "backend/app/casework/engine.py",
         "backend/app/casework/scenarios.json",
         "backend/app/platform/library.py",
+        "backend/app/platform/planning/__init__.py",
+        "backend/app/platform/planning/sandbox.py",
         "backend/app/model_routing.py",
         "backend/app/casework/reference_batches.py",
         "backend/app/platform/dameng.py",

@@ -12,7 +12,7 @@
 4. 停止 API 和 Worker 后，单进程运行 `python -m scripts.dm_database init`。空的专用 schema 会初始化为 v2。完整 v1 schema 仅增量新增 `questions`、`capability_definitions` 和 `capability_versions`，保留原有任务、资产与身份；重复执行会校验现有结构。存在未知表、其他缺表或版本异常时拒绝修改。空库先建表再执行运行时校验，避免初始化顺序形成循环。DM DDL 可能隐式提交，中断后先检查结构。`python -m scripts.dm_database check` 只读核验表清单、版本标志、身份锁行及预期列，使用应用账号即可完成。
 5. Linux Compose 的 API 和 Worker 共用外部达梦服务，私有部署环境设置 `HANGZHI_DM_URL`；不再启动 PostgreSQL 容器。Windows 可运行 `scripts/start.ps1 -DmUrlFile <私有DSN文件> -SkipBuild`。也可将该私有文件的**路径**写入忽略的 `.local/dm-url-file.txt`，供以后正常重启使用。启动脚本拒绝复用连接配置不同的 API/Worker。只有明确维护历史归档时使用 `-LegacySQLite`，且不能将该模式结果作为达梦验收。
 
-启动时，平台在事务内把可复用的智能体、工具、技能和流程的归属调整为系统级，原主键与版本内容保持不变。旧版预置副本只供历史任务追溯。空间的资料和来源授权仍受原有权限限制。空库会创建 39 个智能体和 37 个流程。新增或删除工作空间不会重建目录。开发机可用 `HANGZHI_DM_HOME` 指定实例目录、`HANGZHI_DM_BIN` 指定运行程序目录。
+启动时，平台在事务内把可复用的智能体、工具、技能和流程的归属调整为系统级，原主键与版本内容保持不变。旧版预置副本只供历史任务追溯。空间的资料和来源授权仍受原有权限限制。空库会创建 39 个智能体和 37 个流程。新增或删除工作空间不会重建目录。开发机默认使用项目下的 `.local/dameng-dev`，也可用 `HANGZHI_DM_HOME` 指定实例目录、`HANGZHI_DM_BIN` 指定运行程序目录。
 
 ## 停服迁移与恢复
 

@@ -1313,6 +1313,9 @@ def cancel_task(task_id, user, repository=None):
         task["cancel_requested"] = True
         # A worker owns any in-flight cleanup. Unclaimed tasks can terminate immediately.
         if not task.get("lease_owner"):
+            from .planning.state import finish_unsubmitted
+
+            finish_unsubmitted(task)
             task.update(
                 status="cancelled",
                 reason_code="cancelled_by_user",
@@ -1443,6 +1446,7 @@ def safe_task(record):
             "in_flight",
             "tool_checkpoints",
             "planning_checkpoint",
+            "unfinished_planning",
             "submitted_snapshot",
             "authorization",
         )

@@ -1,8 +1,11 @@
 param([string]$Root = $env:HANGZHI_DM_HOME)
 $ErrorActionPreference = 'Stop'
 if (-not $Root) {
-    $bundled = Join-Path (Split-Path -Parent $PSScriptRoot) '.local/dameng-dev'
-    $Root = if (Test-Path -LiteralPath $bundled) { $bundled } else { 'E:/HangzhiPlatform/dameng-dev' }
+    $Root = Join-Path (Split-Path -Parent $PSScriptRoot) '.local/dameng-dev'
+    $previousRoot = 'E:/HangzhiPlatform/dameng-dev'
+    if (-not (Test-Path -LiteralPath $Root) -and (Test-Path -LiteralPath $previousRoot -PathType Container -ErrorAction SilentlyContinue)) {
+        $Root = $previousRoot
+    }
 }
 $Root = (Resolve-Path -LiteralPath $Root).Path
 $bin = if ($env:HANGZHI_DM_BIN) { $env:HANGZHI_DM_BIN } else { Join-Path $Root 'runtime/source/bin' }
