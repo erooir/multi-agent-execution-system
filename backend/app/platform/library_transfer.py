@@ -245,7 +245,7 @@ def _publish(kind, spec, user, tx):
         from .v1 import workflows
 
         graph = workflows.Graph.model_validate({**spec, "project_id": LIBRARY_ID})
-        return tx.get("workflows", workflows.save(tx, graph, user).id)
+        return workflows.publish_template(tx, graph, user)
     for node in spec["nodes"]:
         agent = tx.get("agents", node["agent_id"])
         if not agent or agent["current_version"] != node.pop("agent_version"):

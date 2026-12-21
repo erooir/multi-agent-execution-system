@@ -1140,13 +1140,15 @@
           {
             "name": "project_id",
             "in": "query",
-            "required": false,
+            "required": true,
             "schema": {
               "type": "string",
-              "default": "system",
+              "minLength": 1,
+              "maxLength": 100,
+              "description": "本人获授权的项目编号，用于校验访问权限。各项目共用同一技能目录。",
               "title": "Project Id"
             },
-            "description": "兼容已有调用的工作空间编号，传入会校验访问权。省略时查询系统目录。"
+            "description": "本人获授权的项目编号，用于校验访问权限。各项目共用同一技能目录。"
           },
           {
             "name": "agent_name",
@@ -1260,8 +1262,7 @@
                   "value": {
                     "project_id": "demo-project",
                     "description": "核对原文证据并回答问题",
-                    "public_egress_authorized": true,
-                    "max_planning_requests": 1
+                    "public_egress_authorized": true
                   }
                 }
               }
@@ -1317,7 +1318,7 @@
             }
           }
         },
-        "description": "管理员或操作员生成可编辑草稿。默认按技能名和关键词本地匹配。传 public_egress_authorized=true 时由模型设计，在随系统安装的本机内存环境中生成并检查流程。默认最多请求一次，一次生成时提供可选技能。将 max_planning_requests 设为 2 至 8 时可按需查看技能详情、咨询和修订，须在总次数内确认方案。整次草稿限 1 元，失败返回错误。两种方式都只返回图，不建任务、不执行、不发布。"
+        "description": "管理员或项目操作员生成可编辑草稿。草稿返回请求中的 project_id。默认按技能名和关键词本地匹配。传 public_egress_authorized=true 时由模型设计，在随系统安装的本机内存环境中生成并检查流程。默认最多请求一次，一次生成时提供可选技能。将 max_planning_requests 设为 2 至 8 时可按需查看技能详情、咨询和修订，须在总次数内确认方案。整次草稿限 1 元，失败返回错误。两种方式都只返回图，不建任务、不执行、不发布。"
       }
     },
     "/v1/workflows": {
@@ -1372,7 +1373,7 @@
                   "$ref": "#/components/schemas/Saved"
                 },
                 "example": {
-                  "project_id": "system",
+                  "project_id": "demo-project",
                   "name": "核对原文证据并回答问题",
                   "nodes": [
                     {
@@ -1415,7 +1416,7 @@
             }
           }
         },
-        "description": "管理员或操作员校验后保存后流程可跨工作空间共用，返回的 project_id 为 system。业务任务仍传实际工作空间编号。input 代表同一批冻结来源。连线传递前驱结果。执行时保留指定版本智能体的指令，追加本节点要求，按绑定的技能和授权工具运行。"
+        "description": "管理员或项目操作员保存首版。流程可跨工作空间复用，返回的 project_id 为首次保存时登记的项目编号。在项目 B 执行项目 A 登记的流程时，业务请求的 project_id 填 B，workflow_id 填返回的 id，workflow_version 填返回的 version。input 代表同一批冻结来源。连线传递前驱结果。执行时保留指定版本智能体的指令，追加本节点要求，按绑定的技能和授权工具运行。"
       }
     },
     "/v1/workflows/{workflow_id}": {
@@ -1471,6 +1472,26 @@
               "title": "Include"
             },
             "description": "可传 skills，以名称数组列出当前可选技能。省略时 skills 为 null。"
+          },
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "仅当流程缺少有效登记项目时，传入本人获授权的项目编号供本次读取使用，不修改登记信息。",
+              "title": "Project Id"
+            },
+            "description": "仅当流程缺少有效登记项目时，传入本人获授权的项目编号供本次读取使用，不修改登记信息。"
           }
         ],
         "responses": {
@@ -1482,7 +1503,7 @@
                   "$ref": "#/components/schemas/Saved"
                 },
                 "example": {
-                  "project_id": "system",
+                  "project_id": "demo-project",
                   "name": "核对原文证据并回答问题",
                   "nodes": [
                     {
@@ -1528,7 +1549,7 @@
             }
           }
         },
-        "description": "有权限的用户按版本读取。修改前保留 version，提交时剔除只读的 id、saved、skills。"
+        "description": "按版本读取流程，返回原登记项目编号。未登记项目或原项目已删除时，读取会返回 409 workflow_project_required。请加上 project_id 查询参数重试。创建流程的操作员或管理员可通过 PUT 提交新版补登记。修改前保留 version，提交时剔除只读的 id、saved、skills。"
       },
       "put": {
         "tags": [
@@ -1611,7 +1632,7 @@
                   "$ref": "#/components/schemas/Saved"
                 },
                 "example": {
-                  "project_id": "system",
+                  "project_id": "demo-project",
                   "name": "核对原文证据并回答问题",
                   "nodes": [
                     {
@@ -1671,7 +1692,7 @@
             }
           }
         },
-        "description": "管理员或操作员提交完整图与当前版本。版本冲突先重读后合并。旧版仍可指定使用。节点和连线错误见 detail.message。"
+        "description": "创建流程的操作员或管理员提交完整图与当前版本。已有有效登记项目时须沿用原 project_id，改填其他项目返回 403。旧流程未记录创建人时，原登记项目的操作员或管理员可修改。若也没有有效登记项目，仅管理员可重新登记。版本冲突先重读后合并。旧版仍可指定使用。节点和连线错误见 detail.message。"
       }
     }
   },
@@ -2356,8 +2377,7 @@
             "maxLength": 100,
             "minLength": 1,
             "title": "Project Id",
-            "description": "调用方工作空间，可省略",
-            "default": "system"
+            "description": "生成草稿的项目编号"
           },
           "description": {
             "type": "string",
@@ -2398,6 +2418,7 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
+          "project_id",
           "description"
         ],
         "title": "Draft"
@@ -2704,8 +2725,7 @@
             "maxLength": 100,
             "minLength": 1,
             "title": "Project Id",
-            "description": "调用方工作空间。保存后的流程全系统复用",
-            "default": "system"
+            "description": "流程登记项目编号。跨项目执行时，业务请求填写实际运行项目编号"
           },
           "name": {
             "type": "string",
@@ -2745,6 +2765,7 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
+          "project_id",
           "name",
           "nodes",
           "links",
@@ -3268,8 +3289,7 @@
             "maxLength": 100,
             "minLength": 1,
             "title": "Project Id",
-            "description": "调用方工作空间。保存后的流程全系统复用",
-            "default": "system"
+            "description": "流程登记项目编号。跨项目执行时，业务请求填写实际运行项目编号"
           },
           "name": {
             "type": "string",
@@ -3315,6 +3335,7 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
+          "project_id",
           "name",
           "nodes",
           "links",
@@ -3330,8 +3351,7 @@
             "maxLength": 100,
             "minLength": 1,
             "title": "Project Id",
-            "description": "调用方工作空间。保存后的流程全系统复用",
-            "default": "system"
+            "description": "流程登记项目编号。跨项目执行时，业务请求填写实际运行项目编号"
           },
           "name": {
             "type": "string",
@@ -3402,6 +3422,7 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
+          "project_id",
           "name",
           "nodes",
           "links",

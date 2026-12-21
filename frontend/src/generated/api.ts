@@ -2708,8 +2708,7 @@ export interface components {
         Draft: {
             /**
              * Project Id
-             * @description 调用方工作空间，可省略
-             * @default system
+             * @description 生成草稿的项目编号
              */
             project_id: string;
             /**
@@ -2935,8 +2934,7 @@ export interface components {
         Graph: {
             /**
              * Project Id
-             * @description 调用方工作空间。保存后的流程全系统复用
-             * @default system
+             * @description 流程登记项目编号。跨项目执行时，业务请求填写实际运行项目编号
              */
             project_id: string;
             /**
@@ -3621,8 +3619,7 @@ export interface components {
         Revision: {
             /**
              * Project Id
-             * @description 调用方工作空间。保存后的流程全系统复用
-             * @default system
+             * @description 流程登记项目编号。跨项目执行时，业务请求填写实际运行项目编号
              */
             project_id: string;
             /**
@@ -3655,8 +3652,7 @@ export interface components {
         Saved: {
             /**
              * Project Id
-             * @description 调用方工作空间。保存后的流程全系统复用
-             * @default system
+             * @description 流程登记项目编号。跨项目执行时，业务请求填写实际运行项目编号
              */
             project_id: string;
             /**
@@ -8537,8 +8533,9 @@ export interface operations {
     };
     skills_v1_skills_get: {
         parameters: {
-            query?: {
-                project_id?: string;
+            query: {
+                /** @description 本人获授权的项目编号，用于校验访问权限。各项目共用同一技能目录。 */
+                project_id: string;
                 agent_name?: string | null;
                 skill_name?: string | null;
             };
@@ -8639,6 +8636,8 @@ export interface operations {
             query?: {
                 version?: number | null;
                 include?: "skills" | null;
+                /** @description 仅当流程缺少有效登记项目时，传入本人获授权的项目编号供本次读取使用，不修改登记信息。 */
+                project_id?: string | null;
             };
             header?: never;
             path: {

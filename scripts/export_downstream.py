@@ -60,7 +60,7 @@ GRAPH = {
     "links": [{"from": "input", "to": "n1", "data_type": "sources"}],
     "delivery_node": "n1",
 }
-SAVED = {**GRAPH, "project_id": "system", "id": "17", "version": 1, "saved": True, "skills": None}
+SAVED = {**GRAPH, "id": "17", "version": 1, "saved": True, "skills": None}
 UPDATED = {
     **GRAPH,
     "nodes": [NODE, {**NODE, "id": "n2", "label": "汇总", "instructions": "根据前一步引用汇总。"}],
@@ -91,7 +91,6 @@ QUERIES = {
     "pool": "固定 shared，默认 shared。仅管理员。",
     "run_id": "业务提交返回的运行编号。仅提交者或有权限的管理员可读。",
     "detail": "默认 false。传 true 取真实步骤和成功结果的引用。",
-    "project_id": "兼容已有调用的工作空间编号，传入会校验访问权。省略时查询系统目录。",
     "agent_name": "智能体名称，精确匹配。省略查询全部可编排智能体。",
     "skill_name": "技能名称或技能 ID，精确匹配。省略查询全部。",
     "workflow_id": "POST /v1/workflows 返回的流程编号。",
@@ -164,7 +163,7 @@ def common_routes():
         w.Graph,
         GRAPH,
         (
-            "管理员或操作员生成可编辑草稿。默认按技能名和关键词本地匹配。"
+            "管理员或项目操作员生成可编辑草稿。草稿返回请求中的 project_id。默认按技能名和关键词本地匹配。"
             "传 public_egress_authorized=true 时由模型设计，在随系统安装的本机内存环境中生成并检查流程。默认最多请求一次，"
             "一次生成时提供可选技能。将 max_planning_requests 设为 2 至 8 时可按需查看技能详情、咨询和修订，须在总次数内确认方案。整次草稿限 1 元，失败返回错误。"
             "两种方式都只返回图，不建任务、不执行、不发布。"
@@ -179,7 +178,9 @@ def common_routes():
         w.Saved,
         SAVED,
         (
-            "管理员或操作员校验后保存后流程可跨工作空间共用，返回的 project_id 为 system。业务任务仍传实际工作空间编号。input 代表同一批冻结来源。连线传递前驱结果。"
+            "管理员或项目操作员保存首版。流程可跨工作空间复用，返回的 project_id 为首次保存时登记的项目编号。"
+            "在项目 B 执行项目 A 登记的流程时，业务请求的 project_id 填 B，workflow_id 填返回的 id，workflow_version 填返回的 version。"
+            "input 代表同一批冻结来源。连线传递前驱结果。"
             "执行时保留指定版本智能体的指令，追加本节点要求，按绑定的技能和授权工具运行。"
         ),
     )
@@ -191,7 +192,11 @@ def common_routes():
         None,
         w.Saved,
         {**SAVED, "skills": ["表格分析", "证据分析"]},
-        "有权限的用户按版本读取。修改前保留 version，提交时剔除只读的 id、saved、skills。",
+        (
+            "按版本读取流程，返回原登记项目编号。未登记项目或原项目已删除时，读取会返回 409 workflow_project_required。"
+            "请加上 project_id 查询参数重试。创建流程的操作员或管理员可通过 PUT 提交新版补登记。"
+            "修改前保留 version，提交时剔除只读的 id、saved、skills。"
+        ),
     )
     yield (
         "put",
@@ -200,8 +205,12 @@ def common_routes():
         w.Revision,
         {**UPDATED, "version": 1},
         w.Saved,
-        {**UPDATED, "project_id": "system", "id": "17", "version": 2, "saved": True, "skills": None},
-        "管理员或操作员提交完整图与当前版本。版本冲突先重读后合并。旧版仍可指定使用。节点和连线错误见 detail.message。",
+        {**UPDATED, "id": "17", "version": 2, "saved": True, "skills": None},
+        (
+            "创建流程的操作员或管理员提交完整图与当前版本。已有有效登记项目时须沿用原 project_id，改填其他项目返回 403。"
+            "旧流程未记录创建人时，原登记项目的操作员或管理员可修改。若也没有有效登记项目，仅管理员可重新登记。"
+            "版本冲突先重读后合并。旧版仍可指定使用。节点和连线错误见 detail.message。"
+        ),
     )
 
 
@@ -343,9 +352,9 @@ def build():
             lines.extend(["| 参数 | 位置 | 类型 | 必传 | 含义 |", "|---|---|---|---|---|"])
             for p in action["parameters"]:
                 name = p["name"]
-                p["description"] = QUERIES[name]
+                p["description"] = p.get("description") or QUERIES[name]
                 lines.append(
-                    f"| `{name}` | {p['in']} | {describe(p['schema'])} | {'是' if p['required'] else '否'} | {QUERIES[name]} |"
+                    f"| `{name}` | {p['in']} | {describe(p['schema'])} | {'是' if p['required'] else '否'} | {p['description']} |"
                 )
             lines.append("")
         if req:
@@ -354,7 +363,7 @@ def build():
         lines.append(f"完整请求　`{verb} /v1{example}`")
         lines.append(checked(req, data) if req else "无请求体。查询参数放在 URL 中，中文按 UTF-8 编码。")
         if path == "/workflows/draft":
-            authorized = {**data, "public_egress_authorized": True, "max_planning_requests": 1}
+            authorized = {**data, "public_egress_authorized": True}
             lines.extend(["授权模型规划时的完整请求", checked(req, authorized)])
             request = action["requestBody"]["content"]["application/json"]
             request["examples"] = {

@@ -81,13 +81,18 @@ def configure(body: pool.Allocation, user=admin) -> pool.Capacity:
 
 @router.get("/skills", summary="按智能体与技能查询系统目录")
 def skills(
-    project_id: str = s.library.LIBRARY_ID,
+    project_id: str = Query(
+        min_length=1,
+        max_length=100,
+        description="本人获授权的项目编号，用于校验访问权限。各项目共用同一技能目录。",
+    ),
     agent_name: str | None = None,
     skill_name: str | None = None,
     user=signed_in,
 ) -> list[w.Skill]:
     with s.repo.transaction() as tx:
-        return w.catalog(tx, project_id, user, agent_name, skill_name)
+        s.project_access(project_id, user, repository=tx)
+        return w.catalog(tx, user, agent_name, skill_name)
 
 
 @router.post("/workflows/draft", summary="按描述生成可编辑草稿，不保存也不执行")
@@ -106,10 +111,16 @@ def workflow(
     workflow_id: str,
     version: int | None = Query(None, ge=1),
     include: Literal["skills"] | None = None,
+    project_id: str | None = Query(
+        None,
+        min_length=1,
+        max_length=100,
+        description="仅当流程缺少有效登记项目时，传入本人获授权的项目编号供本次读取使用，不修改登记信息。",
+    ),
     user=signed_in,
 ) -> w.Saved:
     with s.repo.transaction() as tx:
-        return w.fetch(tx, workflow_id, user, version, include == "skills")
+        return w.fetch(tx, workflow_id, user, version, include == "skills", project_id)
 
 
 @router.put("/workflows/{workflow_id}", summary="按当前版本号保存下一版流程")

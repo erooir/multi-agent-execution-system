@@ -5098,12 +5098,15 @@
           {
             "name": "project_id",
             "in": "query",
-            "required": false,
+            "required": true,
             "schema": {
               "type": "string",
-              "default": "system",
+              "minLength": 1,
+              "maxLength": 100,
+              "description": "本人获授权的项目编号，用于校验访问权限。各项目共用同一技能目录。",
               "title": "Project Id"
-            }
+            },
+            "description": "本人获授权的项目编号，用于校验访问权限。各项目共用同一技能目录。"
           },
           {
             "name": "agent_name",
@@ -5298,6 +5301,26 @@
               ],
               "title": "Include"
             }
+          },
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "仅当流程缺少有效登记项目时，传入本人获授权的项目编号供本次读取使用，不修改登记信息。",
+              "title": "Project Id"
+            },
+            "description": "仅当流程缺少有效登记项目时，传入本人获授权的项目编号供本次读取使用，不修改登记信息。"
           }
         ],
         "responses": {
@@ -6770,8 +6793,7 @@
             "maxLength": 100,
             "minLength": 1,
             "title": "Project Id",
-            "description": "调用方工作空间，可省略",
-            "default": "system"
+            "description": "生成草稿的项目编号"
           },
           "description": {
             "type": "string",
@@ -6812,6 +6834,7 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
+          "project_id",
           "description"
         ],
         "title": "Draft"
@@ -7254,8 +7277,7 @@
             "maxLength": 100,
             "minLength": 1,
             "title": "Project Id",
-            "description": "调用方工作空间。保存后的流程全系统复用",
-            "default": "system"
+            "description": "流程登记项目编号。跨项目执行时，业务请求填写实际运行项目编号"
           },
           "name": {
             "type": "string",
@@ -7295,6 +7317,7 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
+          "project_id",
           "name",
           "nodes",
           "links",
@@ -8863,8 +8886,7 @@
             "maxLength": 100,
             "minLength": 1,
             "title": "Project Id",
-            "description": "调用方工作空间。保存后的流程全系统复用",
-            "default": "system"
+            "description": "流程登记项目编号。跨项目执行时，业务请求填写实际运行项目编号"
           },
           "name": {
             "type": "string",
@@ -8910,6 +8932,7 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
+          "project_id",
           "name",
           "nodes",
           "links",
@@ -8925,8 +8948,7 @@
             "maxLength": 100,
             "minLength": 1,
             "title": "Project Id",
-            "description": "调用方工作空间。保存后的流程全系统复用",
-            "default": "system"
+            "description": "流程登记项目编号。跨项目执行时，业务请求填写实际运行项目编号"
           },
           "name": {
             "type": "string",
@@ -8997,6 +9019,7 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
+          "project_id",
           "name",
           "nodes",
           "links",

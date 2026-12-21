@@ -57,7 +57,7 @@ class Link(Strict):
 
 
 class Graph(Strict):
-    project_id: Key = Field(default="system", description="调用方工作空间。保存后的流程全系统复用")
+    project_id: Key = Field(description="流程登记项目编号。跨项目执行时，业务请求填写实际运行项目编号")
     name: Key = Field(description="流程名称")
     nodes: list[Step] = Field(min_length=1, max_length=16, description="技能节点")
     links: list[Link] = Field(min_length=1, max_length=128, description="资料与上一步分析结果的连线")
@@ -77,7 +77,7 @@ class Saved(Revision):
 
 
 class Draft(Strict):
-    project_id: Key = Field(default="system", description="调用方工作空间，可省略")
+    project_id: Key = Field(description="生成草稿的项目编号")
     description: str = Field(
         min_length=2, max_length=1200, description="自然语言任务描述，支持技能名、先后和并行提示"
     )
@@ -144,14 +144,8 @@ def _skills(agent):
         )
 
 
-def _access(tx, project_id, user, *, write=False):
-    if project_id != s.library.LIBRARY_ID:
-        s.project_access(project_id, user, write, tx)
-    s.library.access(user, write=write)
-
-
-def catalog(tx, project_id, user, agent_name=None, skill_name=None, agent_id=None):
-    _access(tx, project_id, user)
+def catalog(tx, user, agent_name=None, skill_name=None, agent_id=None):
+    s.library.access(user)
     result = []
     for item in s.library.records(tx, "agents", user, status="published"):
         if (
@@ -178,8 +172,8 @@ def catalog(tx, project_id, user, agent_name=None, skill_name=None, agent_id=Non
 
 
 def _draft_skills(tx, body, user):
-    _access(tx, body.project_id, user, write=True)
-    options = catalog(tx, body.project_id, user, agent_id=body.agent_id)
+    s.project_access(body.project_id, user, True, tx)
+    options = catalog(tx, user, agent_id=body.agent_id)
     if not options:
         s.fail("no_skill", "没有匹配的已发布技能", 422)
     options.sort(key=lambda v: (not v.agent_id.endswith("-text_analysis"), v.agent_id))
@@ -359,7 +353,7 @@ async def draft(body, user):
     except ValidationError:
         s.fail("invalid_draft_plan", "模型返回的节点字段不符合流程要求", 422)
     with s.repo.transaction() as tx:
-        _access(tx, body.project_id, _current_editor(user), write=True)
+        s.project_access(body.project_id, _current_editor(user), True, tx)
         validate(tx, graph)
     return graph
 
@@ -417,25 +411,49 @@ def validate(tx, graph):
     ]
 
 
+def _registration(tx, definition):
+    """An intermediate release replaced the project and recorded the editor as creator."""
+    origin = definition
+    if definition["template"]["project_id"] == s.library.LIBRARY_ID and definition["current_version"] > 1:
+        origin = _version(tx, definition, 1)
+    project_id = origin["template"]["project_id"]
+    if project_id == s.library.LIBRARY_ID or not tx.get("projects", project_id):
+        project_id = None
+    return project_id, origin.get("created_by")
+
+
 def save(tx, body, user, workflow_id=None):
-    _access(tx, body.project_id, user, write=True)
+    s.project_access(body.project_id, user, True, tx)
     old = {}
     if workflow_id:
-        old = s.required("workflows", workflow_id, user, True, tx)
+        old = tx.get("workflows", workflow_id, for_update=True)
+        if not old or old["project_id"] != s.library.LIBRARY_ID:
+            s.fail("not_found", "未找到此技能流程", 404)
         _version(tx, old, old["current_version"])
+        registered, old["created_by"] = _registration(tx, old)
+        if registered and registered != body.project_id:
+            s.fail("immutable_project", "不能跨项目更改流程的登记项目", 403)
+        # Pre-library templates had project editors but no owner. Keep that policy
+        # across revisions, without granting the first editor exclusive ownership.
+        if old["created_by"] or not registered:
+            s.library.authorize("workflows", old, user, write=True)
         if old["current_version"] != body.version:
             s.fail("revision_conflict", "流程已有更新版本，请重新读取", 409)
+    row = publish_template(tx, body, user, old)
+    return Saved(**row["template"], id=row["id"], version=row["current_version"], saved=True)
+
+
+def publish_template(tx, body, user, previous=None):
+    """Publish an authorized V1 graph or a project-independent library import."""
     items = validate(tx, body)
-    spec = body.model_dump(by_alias=True, exclude={"version"})
-    spec["project_id"] = s.library.LIBRARY_ID
     data = {
+        **(previous or {"created_by": user["id"]}),
         "source": "downstream_v1",
         "project_id": s.library.LIBRARY_ID,
-        "created_by": old.get("created_by", user["id"]),
         "name": body.name,
         "description": "按技能编排的下游任务模板",
         "task_type": "autonomous_analysis",
-        "template": spec,
+        "template": body.model_dump(by_alias=True, exclude={"version"}),
         "nodes": [
             {
                 "id": n.id,
@@ -448,8 +466,7 @@ def save(tx, body, user, workflow_id=None):
             for n, before, _, _ in items
         ],
     }
-    row = s.persist_workflow(tx, {**old, **data}, user)
-    return Saved(**spec, id=row["id"], version=row["current_version"], saved=True)
+    return s.persist_workflow(tx, data, user)
 
 
 def _version(tx, definition, version):
@@ -468,17 +485,34 @@ def _version(tx, definition, version):
     return row
 
 
-def fetch(tx, workflow_id, user, version=None, with_skills=False):
+def _read_template(tx, workflow_id, user, version):
     definition = s.required("workflows", workflow_id, user, repository=tx)
-    row = _version(tx, definition, version or definition["current_version"])
-    skills = sorted({item.name for item in catalog(tx, row["project_id"], user)}) if with_skills else None
+    return definition, _version(tx, definition, version or definition["current_version"])
+
+
+def _saved(row, project_id, skills=None):
     return Saved(
-        **{**row["template"], "project_id": s.library.LIBRARY_ID},
-        id=workflow_id,
+        **{**row["template"], "project_id": project_id},
+        id=row["definition_id"],
         version=row["version"],
         saved=True,
         skills=skills,
     )
+
+
+def fetch(tx, workflow_id, user, version=None, with_skills=False, project_id=None):
+    definition, row = _read_template(tx, workflow_id, user, version)
+    registered, _ = _registration(tx, definition)
+    if not registered:
+        if project_id is None:
+            s.fail(
+                "workflow_project_required",
+                "此流程没有有效的登记项目。请用查询参数 project_id 指定本次使用的项目，保存下一版时可重新登记。",
+                409,
+            )
+        s.project_access(project_id, user, repository=tx)
+    skills = sorted({item.name for item in catalog(tx, user)}) if with_skills else None
+    return _saved(row, registered or project_id, skills)
 
 
 def freeze_step(version, step):
@@ -497,9 +531,9 @@ def freeze_step(version, step):
 
 
 def prepare_template(tx, project_id, user, config, assets):
-    graph = fetch(tx, config["workflow_id"], user, config["workflow_version"])
     s.project_access(project_id, user, repository=tx)
-    graph = graph.model_copy(update={"project_id": project_id})
+    _, row = _read_template(tx, config["workflow_id"], user, config["workflow_version"])
+    graph = _saved(row, project_id)
     versions = {}
     plan = compile_plan(tx, graph, assets, versions=versions)
     return graph, plan, versions

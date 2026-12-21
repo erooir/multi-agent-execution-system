@@ -2,11 +2,20 @@
 
 import pytest
 
-from backend.app.platform import agent_candidates, runtime, service, task_case_runtime
+from backend.app.platform import (
+    agent_candidates,
+    library,
+    library_transfer,
+    runtime,
+    service,
+    task_case_runtime,
+)
 from backend.app.platform.contracts import AgentInput
+from backend.app.platform.v1 import workflows
 from backend.tests import test_downstream_v1 as downstream
+from backend.tests.test_system_library import new_db
 from backend.tests.test_task_cases import REQUESTER, drain
-from backend.tests.test_v2_platform import ADMIN, task_body
+from backend.tests.test_v2_platform import ADMIN, OTHER, project, task_body
 from scripts.v1_examples import EXAMPLES
 
 db = downstream.db
@@ -38,6 +47,91 @@ def _template(client, project_id, agent_id):
     graph["nodes"][0].update(instructions="提取场馆资料。", review="来源必须可查。")
     graph["nodes"][1].update(instructions="列出阅览区域。", review="区域名称必须完整。")
     return graph
+
+
+def test_legacy_project_editors_survive_upgrade_and_intermediate_revision(db, site):
+    client, user, body, _ = site
+    user.update(ADMIN)
+    pid = body["project_id"]
+    db.put("projects", {**db.get("projects", pid), "members": ["editor", "peer"]})
+    graph = _template(client, pid, "system-text_analysis")
+    # Before the shared library the project owned the row and there was no created_by.
+    with db.transaction() as tx:
+        flow = service.persist_workflow(
+            tx,
+            {"project_id": pid, "name": graph["name"], "source": "downstream_v1", "template": graph},
+            ADMIN,
+        )
+    wid = flow["id"]
+    url = f"/v1/workflows/{wid}"
+    library.initialize(db)
+    first = db.get("workflow_versions", f"{wid}:1")
+    assert first["project_id"] == "system" and client.get(url).json()["project_id"] == pid
+
+    with db.transaction() as tx:
+        migrated = tx.get("workflows", wid)
+        migrated["template"]["project_id"] = "system"
+        migrated["created_by"] = ADMIN["id"]
+        service.persist_workflow(tx, migrated, ADMIN)
+    assert client.get(url).json()["project_id"] == pid
+    user.update(OTHER)
+    other = project(db, OTHER)
+    edit = {**graph, "version": 2}
+    assert client.put(url, json=edit).status_code == 403
+    denied = client.put(url, json={**edit, "project_id": other["id"]})
+    assert denied.status_code == 403 and denied.json()["detail"]["code"] == "immutable_project"
+    for version, editor in enumerate(("editor", "peer"), 2):
+        user.update(id=editor)
+        assert client.put(url, json={**edit, "version": version}).json()["version"] == version + 1
+    assert client.get(url + "?version=2").json()["project_id"] == pid
+    assert db.get("workflow_versions", f"{wid}:1") == first
+    service.delete_project(pid, ADMIN, db)
+    user.update(OTHER)
+    replacement = {**graph, "project_id": other["id"], "version": 4}
+    assert client.put(url, json=replacement).status_code == 403
+    user.update(ADMIN)
+    assert client.put(url, json=replacement).json()["project_id"] == other["id"]
+
+
+def test_import_and_project_removal_never_guess_or_rewrite_a_registration(db, site, tmp_path, monkeypatch):
+    client, user, body, _ = site
+    user.update(ADMIN)
+    graph = _template(client, body["project_id"], "system-text_analysis")
+    assert client.post("/v1/workflows", json=graph).status_code == 201
+    bundle = library_transfer.export(db, ADMIN)
+    assert body["project_id"] not in bundle.model_dump_json()
+    target = tmp_path / "destination"
+    target.mkdir()
+    restored = new_db(target)
+    library.initialize(restored)
+    assert library_transfer.load(bundle, ADMIN, restored)["created"] == 1
+    monkeypatch.setattr(service, "repo", restored)
+    (flow,) = restored.list("workflows", source="downstream_v1")
+    wid = flow["id"]
+    url = f"/v1/workflows/{wid}"
+    first = restored.get("workflow_versions", f"{wid}:1")
+    pid = project(restored)["id"]
+    other = project(restored, OTHER)["id"]
+    missing = client.get(url)
+    assert missing.status_code == 409 and missing.json()["detail"]["code"] == "workflow_project_required"
+    user.update(OTHER)
+    assert client.get(url, params={"project_id": pid}).status_code == 403
+    temporary = client.get(url, params={"project_id": other}).json()
+    assert temporary["project_id"] == other and restored.get("workflows", wid) == flow
+    edit = {k: v for k, v in temporary.items() if k not in {"id", "saved", "skills"}}
+    assert client.put(url, json=edit).status_code == 403
+    user.update(ADMIN)
+    assert client.put(url, json={**edit, "project_id": pid}).json()["project_id"] == pid
+    assert client.get(url, params={"version": 1}).json()["project_id"] == pid
+    assert library_transfer.load(bundle, ADMIN, restored)["reused"] == 1
+    service.delete_project(pid, ADMIN, restored)
+    assert client.get(url).status_code == 409
+    with restored.transaction() as tx:
+        config = {"workflow_id": wid, "workflow_version": 1}
+        pinned, _, _ = workflows.prepare_template(tx, other, OTHER, config, [])
+        assert pinned.project_id == other
+    assert client.put(url, json={**edit, "version": 2}).json()["project_id"] == other
+    assert restored.get("workflow_versions", f"{wid}:1") == first
 
 
 async def test_template_executes_same_pinned_role_twice_with_distinct_grants(site, db, monkeypatch):

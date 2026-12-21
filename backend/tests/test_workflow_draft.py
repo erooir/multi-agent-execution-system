@@ -123,6 +123,7 @@ async def test_draft_via_gateway_then_run_saved_parallel_template(db, editor, si
     published = client.post("/v1/workflows", json=graph)
     assert published.status_code == 201, published.text
     saved = published.json()
+    assert saved["project_id"] == graph["project_id"] == body["project_id"]
     assert not db.list("tasks")
     _, _, common, source = site
     params, delivery = downstream.EXAMPLES["research/qa"]

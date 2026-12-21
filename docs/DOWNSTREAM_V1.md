@@ -106,7 +106,7 @@ python smoke_downstream.py --base http://127.0.0.1:8000 --user downstream_test -
 
 **进度与结果**　1.1.0 的进度新增 `operation`（如 `research/qa`）、`parent_run_id`（首轮为 null）和 `result_type`（如 `Answer`）。按结果类型选择字段手册中的对应结构，同一路径的地理问答为 `GeoAnswer`，报告为 `GeoReport`。成功后 `missing` 也包含最终审核通过的结果中注明的资料缺口，见 R2。以上字段不依赖 `detail=true`。受理响应和 `/result` 结构不变，脚本为方便核对会把结果、引用及运行信息一并打印。
 
-**权限分工**　requester、operator、admin 可发起模型任务。运行查询限任务所有者和获准管理员。项目成员可读取可编排技能及流程。operator 和 admin 可写流程及资料。共享算力读写限 admin。
+**权限分工**　requester、operator、admin 可发起模型任务。运行查询限任务所有者和获准管理员。项目成员可查技能目录。operator 和 admin 可创建流程及登记资料。修改流程的权限见下文。共享算力读写限 admin。
 
 **资料与追问**　每轮显式提交 `public_egress_authorized=true`。首次推荐给出完整来源键列表。省略或传空数组时平台按项目公开来源名称和主题匹配，匹配不唯一时可能同时使用多份资料。指定键选择最近收到的可用版本。冻结后不跟随最新版本漂移。单次合计 1 至 32 份。相同版本的内容有冲突时需先核对。业务参数序列化后连同目标标题最多 7000 字符。
 
@@ -141,7 +141,7 @@ python smoke_downstream.py --base http://127.0.0.1:8000 --user downstream_test -
 
 ### 流程编排
 
-项目操作员先查 `GET /v1/skills`。可以省略 `project_id`，传入时会检查工作空间权限。各空间返回同一套系统技能。再用 `POST /v1/workflows/draft` 生成可编辑草稿。接口只返回流程图，不建任务、不执行、不发布。
+项目操作员先查 `GET /v1/skills?project_id=demo-project`，把示例编号换成有权访问的工作空间编号。各空间共用一套系统技能，节点上的智能体、技能编号和版本请以查询结果为准。再用 `POST /v1/workflows/draft` 生成可编辑草稿。查询技能、生成草稿、保存和修改流程都必须传 `project_id`。草稿会返回传入的项目编号，不建任务、不执行、不发布。
 
 | 请求参数 | 服务端处理 |
 | --- | --- |
@@ -153,7 +153,11 @@ python smoke_downstream.py --base http://127.0.0.1:8000 --user downstream_test -
 
 模型规划失败会返回错误，不自动改用本地规则。422 的 `invalid_draft_plan` 表示模型返回的图不符合要求，`no_skill` 表示没有可用技能，`budget_exhausted` 表示预算不足。503 的 `planning_sandbox_unavailable` 表示服务端的[流程计算组件](SCRIPT_SANDBOX.md)无法启动，请由服务端检查项目依赖。调用方无需准备容器或镜像。其他 503 请检查模型配置、服务或离线策略。重复请求可能重新计费。
 
-核对节点和连线后以 `POST /v1/workflows` 保存并发布首版，拿到 id 和 version。用 `GET /v1/workflows/{workflow_id}?include=skills` 读取，使用 `PUT /v1/workflows/{workflow_id}` 提交包含原 version 的完整编辑图。流程发布后在系统内复用。执行时使用业务请求指定的工作空间，重新检查成员与资料授权，不能通过共享流程读取其他空间的数据。流程记录保留历史版本。重复提交旧版号应返回 409。平台的“流程与经验”可查看下游技能流程，修改通过 V1 接口完成。
+核对节点和连线后以 `POST /v1/workflows` 保存并发布首版，记下返回的 `id` 和 `version`。用 `GET /v1/workflows/{workflow_id}?include=skills` 读取。平台的“流程与经验”可查看下游技能流程，修改通过 V1 接口完成。
+
+- **跨项目执行**　假设流程在项目 A 登记，保存、读取和修改时返回的 `project_id` 都是 A。在项目 B 执行该流程时，业务请求的 `project_id` 填 B，`workflow_id` 填流程的 `id`，`workflow_version` 填所选版本的 `version`。系统校验 B 的成员权限和资料授权，不会随流程带入 A 的资料。
+- **修改流程**　创建流程的操作员或管理员用 `PUT /v1/workflows/{workflow_id}` 提交完整图、原登记项目编号及当前 `version`，去掉只读的 `id`、`saved`、`skills`。改填其他项目返回 403，提交过期版本号返回 409。历史版本仍可执行。未记录创建人的旧流程由原登记项目的操作员或管理员维护。
+- **补登记项目**　若旧流程或导入的流程没有登记项目，或原项目已删除，读取时会返回 409 `workflow_project_required`。在查询中加上 `project_id` 后重试，例如 `GET /v1/workflows/17?project_id=demo-project`。这次读取不会修改记录。创建流程的操作员或管理员可用有效项目编号提交新版，完成登记。若也没有创建人记录，仅管理员可补登记。
 
 - `input` 代表本轮冻结资料，节点间传递前驱产物，不能用连线授予新的数据权限。分支条件按冻结资料的文件类型或模态判断。未激活分支会跳过，同一节点有多个上游时保留已激活的前驱。
 - 每个流程须有一个始终执行的最终汇总节点。多分支须汇合，禁止环路、孤立节点和未授权技能。`min_citations` 设置最少不同证据数，`review` 提供附加审核条件。

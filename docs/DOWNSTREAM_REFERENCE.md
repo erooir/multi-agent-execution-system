@@ -1157,7 +1157,7 @@ tracking 给出跟踪对象，recommendations 给出下一步建议。
 
 | 参数 | 位置 | 类型 | 必传 | 含义 |
 |---|---|---|---|---|
-| `project_id` | query | string | 否 | 兼容已有调用的工作空间编号，传入会校验访问权。省略时查询系统目录。 |
+| `project_id` | query | string | 是 | 本人获授权的项目编号，用于校验访问权限。各项目共用同一技能目录。 |
 | `agent_name` | query | string / null | 否 | 智能体名称，精确匹配。省略查询全部可编排智能体。 |
 | `skill_name` | query | string / null | 否 | 技能名称或技能 ID，精确匹配。省略查询全部。 |
 
@@ -1213,13 +1213,13 @@ tracking 给出跟踪对象，recommendations 给出下一步建议。
 
 `POST /v1/workflows/draft`
 
-管理员或操作员生成可编辑草稿。默认按技能名和关键词本地匹配。传 public_egress_authorized=true 时由模型设计，在随系统安装的本机内存环境中生成并检查流程。默认最多请求一次，一次生成时提供可选技能。将 max_planning_requests 设为 2 至 8 时可按需查看技能详情、咨询和修订，须在总次数内确认方案。整次草稿限 1 元，失败返回错误。两种方式都只返回图，不建任务、不执行、不发布。
+管理员或项目操作员生成可编辑草稿。草稿返回请求中的 project_id。默认按技能名和关键词本地匹配。传 public_egress_authorized=true 时由模型设计，在随系统安装的本机内存环境中生成并检查流程。默认最多请求一次，一次生成时提供可选技能。将 max_planning_requests 设为 2 至 8 时可按需查看技能详情、咨询和修订，须在总次数内确认方案。整次草稿限 1 元，失败返回错误。两种方式都只返回图，不建任务、不执行、不发布。
 
 ### 请求参数
 
 | 字段 | 类型或可选值 | 必传或必返 | 含义与限制 |
 |---|---|---|---|
-| `project_id` | string | 否 | 调用方工作空间，可省略。最少字符 1。最多字符 100。默认 `"system"` |
+| `project_id` | string | 是 | 生成草稿的项目编号。最少字符 1。最多字符 100 |
 | `description` | string | 是 | 自然语言任务描述，支持技能名、先后和并行提示。最少字符 2。最多字符 1200 |
 | `agent_id` | string / null | 否 | 限定智能体，不填优先已发布文本分析智能体。最少字符 1。最多字符 100。默认 `null` |
 | `public_egress_authorized` | boolean | 否 | true 允许模型根据公开描述和可用技能在隔离环境中生成流程，省略或 false 时只生成本地骨架。默认 `false` |
@@ -1240,8 +1240,7 @@ tracking 给出跟踪对象，recommendations 给出下一步建议。
 {
   "project_id": "demo-project",
   "description": "核对原文证据并回答问题",
-  "public_egress_authorized": true,
-  "max_planning_requests": 1
+  "public_egress_authorized": true
 }
 ```
 
@@ -1249,7 +1248,7 @@ tracking 给出跟踪对象，recommendations 给出下一步建议。
 
 | 字段 | 类型或可选值 | 必传或必返 | 含义与限制 |
 |---|---|---|---|
-| `project_id` | string | 否 | 调用方工作空间。保存后的流程全系统复用。最少字符 1。最多字符 100。默认 `"system"` |
+| `project_id` | string | 是 | 流程登记项目编号。跨项目执行时，业务请求填写实际运行项目编号。最少字符 1。最多字符 100 |
 | `name` | string | 是 | 流程名称。最少字符 1。最多字符 100 |
 | `nodes` | array(object) | 是 | 技能节点。最少项 1。最多项 16 |
 | `nodes[].id` | string | 是 | 图内唯一键，input 为保留字 |
@@ -1303,13 +1302,13 @@ tracking 给出跟踪对象，recommendations 给出下一步建议。
 
 `POST /v1/workflows`
 
-管理员或操作员校验后保存后流程可跨工作空间共用，返回的 project_id 为 system。业务任务仍传实际工作空间编号。input 代表同一批冻结来源。连线传递前驱结果。执行时保留指定版本智能体的指令，追加本节点要求，按绑定的技能和授权工具运行。
+管理员或项目操作员保存首版。流程可跨工作空间复用，返回的 project_id 为首次保存时登记的项目编号。在项目 B 执行项目 A 登记的流程时，业务请求的 project_id 填 B，workflow_id 填返回的 id，workflow_version 填返回的 version。input 代表同一批冻结来源。连线传递前驱结果。执行时保留指定版本智能体的指令，追加本节点要求，按绑定的技能和授权工具运行。
 
 ### 请求参数
 
 | 字段 | 类型或可选值 | 必传或必返 | 含义与限制 |
 |---|---|---|---|
-| `project_id` | string | 否 | 调用方工作空间。保存后的流程全系统复用。最少字符 1。最多字符 100。默认 `"system"` |
+| `project_id` | string | 是 | 流程登记项目编号。跨项目执行时，业务请求填写实际运行项目编号。最少字符 1。最多字符 100 |
 | `name` | string | 是 | 流程名称。最少字符 1。最多字符 100 |
 | `nodes` | array(object) | 是 | 技能节点。最少项 1。最多项 16 |
 | `nodes[].id` | string | 是 | 图内唯一键，input 为保留字 |
@@ -1363,7 +1362,7 @@ tracking 给出跟踪对象，recommendations 给出下一步建议。
 
 | 字段 | 类型或可选值 | 必传或必返 | 含义与限制 |
 |---|---|---|---|
-| `project_id` | string | 否 | 调用方工作空间。保存后的流程全系统复用。最少字符 1。最多字符 100。默认 `"system"` |
+| `project_id` | string | 是 | 流程登记项目编号。跨项目执行时，业务请求填写实际运行项目编号。最少字符 1。最多字符 100 |
 | `name` | string | 是 | 流程名称。最少字符 1。最多字符 100 |
 | `nodes` | array(object) | 是 | 技能节点。最少项 1。最多项 16 |
 | `nodes[].id` | string | 是 | 图内唯一键，input 为保留字 |
@@ -1390,7 +1389,7 @@ tracking 给出跟踪对象，recommendations 给出下一步建议。
 
 ```json
 {
-  "project_id": "system",
+  "project_id": "demo-project",
   "name": "核对原文证据并回答问题",
   "nodes": [
     {
@@ -1425,7 +1424,7 @@ tracking 给出跟踪对象，recommendations 给出下一步建议。
 
 `GET /v1/workflows/{workflow_id}`
 
-有权限的用户按版本读取。修改前保留 version，提交时剔除只读的 id、saved、skills。
+按版本读取流程，返回原登记项目编号。未登记项目或原项目已删除时，读取会返回 409 workflow_project_required。请加上 project_id 查询参数重试。创建流程的操作员或管理员可通过 PUT 提交新版补登记。修改前保留 version，提交时剔除只读的 id、saved、skills。
 
 ### 请求参数
 
@@ -1434,6 +1433,7 @@ tracking 给出跟踪对象，recommendations 给出下一步建议。
 | `workflow_id` | path | string | 是 | POST /v1/workflows 返回的流程编号。 |
 | `version` | query | integer / null | 否 | 整数，最小为 1。省略取最新已发布版本。 |
 | `include` | query | skills / null | 否 | 可传 skills，以名称数组列出当前可选技能。省略时 skills 为 null。 |
+| `project_id` | query | string / null | 否 | 仅当流程缺少有效登记项目时，传入本人获授权的项目编号供本次读取使用，不修改登记信息。 |
 
 
 
@@ -1445,7 +1445,7 @@ tracking 给出跟踪对象，recommendations 给出下一步建议。
 
 | 字段 | 类型或可选值 | 必传或必返 | 含义与限制 |
 |---|---|---|---|
-| `project_id` | string | 否 | 调用方工作空间。保存后的流程全系统复用。最少字符 1。最多字符 100。默认 `"system"` |
+| `project_id` | string | 是 | 流程登记项目编号。跨项目执行时，业务请求填写实际运行项目编号。最少字符 1。最多字符 100 |
 | `name` | string | 是 | 流程名称。最少字符 1。最多字符 100 |
 | `nodes` | array(object) | 是 | 技能节点。最少项 1。最多项 16 |
 | `nodes[].id` | string | 是 | 图内唯一键，input 为保留字 |
@@ -1472,7 +1472,7 @@ tracking 给出跟踪对象，recommendations 给出下一步建议。
 
 ```json
 {
-  "project_id": "system",
+  "project_id": "demo-project",
   "name": "核对原文证据并回答问题",
   "nodes": [
     {
@@ -1510,7 +1510,7 @@ tracking 给出跟踪对象，recommendations 给出下一步建议。
 
 `PUT /v1/workflows/{workflow_id}`
 
-管理员或操作员提交完整图与当前版本。版本冲突先重读后合并。旧版仍可指定使用。节点和连线错误见 detail.message。
+创建流程的操作员或管理员提交完整图与当前版本。已有有效登记项目时须沿用原 project_id，改填其他项目返回 403。旧流程未记录创建人时，原登记项目的操作员或管理员可修改。若也没有有效登记项目，仅管理员可重新登记。版本冲突先重读后合并。旧版仍可指定使用。节点和连线错误见 detail.message。
 
 ### 请求参数
 
@@ -1522,7 +1522,7 @@ tracking 给出跟踪对象，recommendations 给出下一步建议。
 
 | 字段 | 类型或可选值 | 必传或必返 | 含义与限制 |
 |---|---|---|---|
-| `project_id` | string | 否 | 调用方工作空间。保存后的流程全系统复用。最少字符 1。最多字符 100。默认 `"system"` |
+| `project_id` | string | 是 | 流程登记项目编号。跨项目执行时，业务请求填写实际运行项目编号。最少字符 1。最多字符 100 |
 | `name` | string | 是 | 流程名称。最少字符 1。最多字符 100 |
 | `nodes` | array(object) | 是 | 技能节点。最少项 1。最多项 16 |
 | `nodes[].id` | string | 是 | 图内唯一键，input 为保留字 |
@@ -1595,7 +1595,7 @@ tracking 给出跟踪对象，recommendations 给出下一步建议。
 
 | 字段 | 类型或可选值 | 必传或必返 | 含义与限制 |
 |---|---|---|---|
-| `project_id` | string | 否 | 调用方工作空间。保存后的流程全系统复用。最少字符 1。最多字符 100。默认 `"system"` |
+| `project_id` | string | 是 | 流程登记项目编号。跨项目执行时，业务请求填写实际运行项目编号。最少字符 1。最多字符 100 |
 | `name` | string | 是 | 流程名称。最少字符 1。最多字符 100 |
 | `nodes` | array(object) | 是 | 技能节点。最少项 1。最多项 16 |
 | `nodes[].id` | string | 是 | 图内唯一键，input 为保留字 |
@@ -1622,7 +1622,7 @@ tracking 给出跟踪对象，recommendations 给出下一步建议。
 
 ```json
 {
-  "project_id": "system",
+  "project_id": "demo-project",
   "name": "核对原文证据并回答问题",
   "nodes": [
     {

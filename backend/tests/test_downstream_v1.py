@@ -230,6 +230,39 @@ def test_quota(db, site):
     assert db.claim("three")["snapshot"]["scheduling"]["service_class"] == "interactive"
 
 
+def test_template_requires_real_project(site):
+    client, user, body, _ = site
+    user.update(fixtures.ADMIN)
+    base = "/v1/workflows"
+    prompt = {"description": "按原文核对引用"}
+    graph = client.post(base + "/draft", json={**prompt, "project_id": body["project_id"]}).json()
+    saved = client.post(base, json=graph).json()
+    url = base + "/" + saved["id"]
+    del graph["project_id"]
+    for project, status in [({}, 422), ({"project_id": "system"}, 404)]:
+        assert client.get("/v1/skills", params=project).status_code == status
+        assert client.post(base + "/draft", json={**prompt, **project}).status_code == status
+        assert client.post(base, json={**graph, **project}).status_code == status
+        assert client.put(url, json={**graph, **project, "version": 1}).status_code == status
+
+
+def test_template_edit_is_limited_to_creator_and_admin(db, site):
+    client, user, body, _ = site
+    project = db.get("projects", body["project_id"])
+    db.put("projects", {**project, "members": [*project["members"], fixtures.OTHER["id"], "peer"]})
+    user.update(fixtures.OTHER)
+    base = "/v1/workflows"
+    graph = client.post(base + "/draft", json={"project_id": project["id"], "description": "核对原文"}).json()
+    url = base + "/" + client.post(base, json=graph).json()["id"]
+    edit = {**graph, "version": 1, "name": "第二版"}
+    user.update(id="peer")
+    assert client.put(url, json=edit).status_code == 403
+    user.update(fixtures.OTHER)
+    assert client.put(url, json=edit).json()["version"] == 2
+    user.update(fixtures.ADMIN)
+    assert client.put(url, json={**edit, "version": 2, "name": "第三版"}).json()["version"] == 3
+
+
 async def test_template(db, site, monkeypatch):
     client, user, body, source = site
     user.update(fixtures.ADMIN)
@@ -242,6 +275,7 @@ async def test_template(db, site, monkeypatch):
     draft = client.post(
         base + "/draft", json={"project_id": project_id, "description": "按原文核对引用"}
     ).json()
+    assert draft["project_id"] == project_id
     assert draft["nodes"][0]["skill_id"] == "evidence-analysis"
     assert (
         client.post(
@@ -251,27 +285,39 @@ async def test_template(db, site, monkeypatch):
     )
     saved = client.post(base, json=draft)
     assert saved.status_code == 201, saved.text
+    assert saved.json()["project_id"] == project_id
     url = base + "/" + saved.json()["id"]
-    assert client.get(url + "?include=skills").json()["skills"]
-    edit = {**draft, "version": 1, "name": "第二版"}
-    assert client.put(url, json=edit).json()["version"] == 2
+    loaded = client.get(url + "?include=skills").json()
+    assert loaded["skills"] and loaded["project_id"] == project_id
+    edit = {k: v for k, v in loaded.items() if k not in {"id", "saved", "skills"}}
+    edit["name"] = "第二版"
+    updated = client.put(url, json=edit).json()
+    assert updated["version"] == 2 and updated["project_id"] == project_id
     assert client.put(url, json=edit).status_code == 409
-    assert client.get(url + "?version=1").json()["name"] == draft["name"]
+    first = client.get(url + "?version=1").json()
+    assert first["name"] == draft["name"] and first["project_id"] == project_id
     user.update(REQUESTER)
     params, delivery = EXAMPLES["research/qa"]
-    model_double(monkeypatch, source, delivery)
-    run_url = post(
-        client, "research/qa", {**body, **params, "workflow_id": saved.json()["id"], "workflow_version": 1}
-    )
-    task = await drain(db, "template")
-    assert task["status"] == "succeeded", (task.get("reason_code"), task.get("quality"))
-    assert client.get(run_url + "/result").json() == delivery
-    assert any(
-        call["kind"] == "skill"
-        and call["capability_id"] == "evidence-analysis"
-        and call["status"] == "completed"
-        for call in task["tool_calls"]
-    )
+    # Identical external source IDs in two workspaces must resolve to their own input records.
+    other = fixtures.project(db)
+    db.put("projects", {**other, "members": [*other["members"], REQUESTER["id"]]})
+    other_source = fixtures.asset(db, other, TEXT, modality="text", media_type="text/plain")
+    request = {**body, **params, "workflow_id": updated["id"], "workflow_version": updated["version"]}
+    for workspace, record in [(updated["project_id"], source), (other["id"], other_source)]:
+        model_double(monkeypatch, record, delivery)
+        run_url = post(client, "research/qa", {**request, "project_id": workspace})
+        task = await drain(db, "template")
+        assert task["status"] == "succeeded", (task.get("reason_code"), task.get("quality"))
+        assert task["project_id"] == workspace and task["snapshot"]["inputs"][0]["id"] == record["id"]
+        assert client.get(run_url + "/result").json() == delivery
+        assert any(
+            call["kind"] == "skill"
+            and call["capability_id"] == "evidence-analysis"
+            and call["status"] == "completed"
+            for call in task["tool_calls"]
+        )
+    assert client.get(url).json()["project_id"] == project_id
+    assert db.get("workflows", updated["id"])["project_id"] == "system"
 
 
 def test_only_readable_public_project_inputs(site, db):
