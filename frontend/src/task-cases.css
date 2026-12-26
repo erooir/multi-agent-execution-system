@@ -87,6 +87,29 @@
 .task-materials .muted {
   font-size: 12px;
 }
+.taskcase-project,
+.taskcase-delivery-result {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px 16px;
+  margin-top: 12px;
+  overflow-wrap: anywhere;
+}
+.taskcase-project summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+.taskcase-project .task-material-files {
+  max-height: 16rem;
+  overflow: auto;
+}
+.taskcase-project .task-material-files li {
+  width: 100%;
+  justify-content: space-between;
+}
+.taskcase-delivery-result h3 {
+  margin: 0;
+}
 .task-materials .taskcase-check {
   margin-top: 8px;
 }

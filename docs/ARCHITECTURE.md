@@ -8,7 +8,7 @@
 - 自定义资产在发布前仅创建人和管理员能编辑。已发布资产支持保存待发布修改。系统提交任务时冻结具体版本，旧任务保留原来的输入与权限。旧目录重复的预置副本归档到 `system-history`，供历史版本追溯。
 - 运行时临时岗位和候选保留任务归属。只有通过独立评测并发布的通用配置可以复用。空间删除时不移动其私有资料。外部连接的凭据由服务端持有。
 - 新建任务统一使用 `/?project=空间编号`。旧的 `/manage` 和 `/questions` 链接由同一前端处理。侧栏和工作台共用任务及空间操作。
-- 资料需求分析保留独立的任务记录。需要生成新图时，轻量规划器在单次规划范围内管理资料读取、能力选择、只读咨询、隔离计算和候选版本。提交的图经平台校验后转为原有执行计划。固定流程、场景处理、执行和独立审核仍使用原入口。详见[生成流程与重试](AUTONOMOUS_TASKS.md)。
+- 资料需求分析保留独立的任务记录。生成新图时，轻量规划器读取系统发布目录和本次授权的资料，按需查阅能力、咨询和隔离计算。执行器根据依赖安排先后，按输入绑定传递指定的产出。每份交付指向明确的步骤和输出，逐份检查后统一审核。固定流程、场景处理及下游接口沿用各自的交付约定。详见[生成流程与重试](AUTONOMOUS_TASKS.md#自然语言生成流程)。
 - 补充说明见[逐项变更和验证](PRODUCT_CHANGES.md)。下文带日期的扩展记录用于解释旧版任务与接口。
 
 ## 管理平台与上游应用
@@ -105,7 +105,7 @@ flowchart TD
 Python/FastAPI + Agno 3.0.10 私有运行时，React/TypeScript 管理台。API 和独立 Worker 共享 SQLAlchemy 数据库；正式启动必须设置达梦连接和 HANGZHI_REQUIRE_DM=true。新电脑未指定数据库时使用本地 SQLite。正式部署和验收使用达梦。schema_version 显式管理，迁移工具从已停服、通过校验的旧库导入原有任务、版本和有序事件。
 实体表：projects, agents, agent_versions, workflows, workflow_versions, data_assets, tasks, questions, nodes, instances, artifacts, events, schedules, evaluations, improvements, memories, connectors, workers, audits, capability_definitions, capability_versions。每表独立主键、项目、状态、时间与配置；任务有幂等键、租约持有者、递增 token、过期时间、取消标记。能力版本保存不可变 Skill 文档、Toolkit/HTTP 定义或原生 MCP 发现快照及校验和。状态与事件事务提交，事件表作为可重放通知源。冷启动建表和schema标记串行化；schema v1→v2 仅做显式加表迁移，不重置业务或预算数据；业务更新使用行锁及updated_at冲突检查。
 身份密码/会话复用已验证组件，正式身份、权限与设置由达梦保存，既有密码散列随停服迁移保留。历史 SQLite 身份源库只用于维护。新部署不生成固定默认密码。admin 全局管理；operator 操作所属项目；reviewer 只读；requester 使用本人项目问答。系统定义按发布与管理权限鉴权，任务和资料另行核验空间成员与任务归属。
-模型网关按统一配置选择费用账本。默认在 `.local/budget.sqlite3`，已有环境沿用历史记录，首次自动创建。所有模型调用只经过 backend/app/model_gateway.py，保留最坏预留、不确定费用、8000输出上限与300元历史累计上限。AgentOS原生执行API不公开。禁遥测、CDN、自动下载。
+模型网关按统一配置选择费用账本。默认在 `.local/budget.sqlite3`，已有环境沿用历史记录，首次自动创建。模型调用统一经过 `backend/app/model_gateway.py`，按实际请求的上限预留费用，保留未确认费用和 300 元历史累计上限。DeepSeek 的常规输出上限为 8,000 个词元，高强度思考请求的推理与回答合计最多 16,000 个词元，具体规则见[模型运行说明](MODEL_API.md)。AgentOS 原生执行 API 不公开，禁用遥测、CDN 和自动下载。
 
 ## API
 

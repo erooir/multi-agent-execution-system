@@ -7,6 +7,7 @@ import {
   ClipboardList,
   Download,
   FileText,
+  FolderOpen,
   LoaderCircle,
   Paperclip,
   X,
@@ -15,6 +16,11 @@ import {
   Trash2,
 } from "lucide-react";
 import { api, ApiError, post, taskFailure } from "./api";
+import {
+  projectSnapshot,
+  selectProject,
+  type ProjectSelection,
+} from "./projectFiles";
 import {
   modeName,
   randomId,
@@ -46,6 +52,7 @@ import {
   taskCaseTerminal,
   textValue,
   type TaskCase,
+  type TaskCitation,
 } from "./taskCases";
 import type { Notify, Item } from "./types";
 import "./task-cases.css";
@@ -214,6 +221,7 @@ export default function TaskCaseDesk(props: DeskProps) {
 
 type Materials = {
   files: File[];
+  project?: ProjectSelection;
   refs: string[];
   confirmed: boolean;
   requirement: string;
@@ -226,7 +234,16 @@ const emptyMaterials = (): Materials => ({
   requirement: "",
   key: randomId(),
 });
-const materialCount = (m: Materials) => m.files.length + m.refs.length;
+const materialCount = (m: Materials) =>
+  m.files.length + m.refs.length + Number(!!m.project);
+
+async function prepareMaterials(m: Materials): Promise<Materials> {
+  if (!m.project) return m;
+  const files = [...m.files, await projectSnapshot(m.project)];
+  const error = uploadIssue(files, m.refs.length);
+  if (error) throw new Error(error);
+  return { ...m, project: undefined, files };
+}
 
 async function submitMaterials(id: string, m: Materials) {
   const body = new FormData();
@@ -252,12 +269,16 @@ function MaterialsPicker({
   disabled: boolean;
 }) {
   const fileInput = useRef<HTMLInputElement>(null);
+  const folderInput = useRef<HTMLInputElement>(null);
   const [issue, setIssue] = useState("");
   const cloud = !task || task.mode === "cloud";
   const requirements = task?.requirements || [];
   function update(patch: Partial<Materials>) {
     const next = { ...m, ...patch };
-    const problem = uploadIssue(next.files, next.refs.length);
+    const problem = uploadIssue(
+      next.files,
+      next.refs.length + Number(!!next.project),
+    );
     setIssue(problem);
     if (!problem) onChange({ ...next, key: randomId() });
   }
@@ -283,6 +304,28 @@ function MaterialsPicker({
           <Paperclip size={16} />
           添加文件
         </button>
+        <input
+          ref={folderInput}
+          type="file"
+          {...{ webkitdirectory: "" }}
+          multiple
+          hidden
+          aria-label="选择项目文件夹"
+          onChange={(e) => {
+            const files = Array.from(e.target.files || []);
+            e.target.value = "";
+            if (!files.length) return;
+            try {
+              update({ project: selectProject(files), confirmed: false });
+            } catch (err) {
+              setIssue((err as Error).message);
+            }
+          }}
+        />
+        <button type="button" onClick={() => folderInput.current?.click()}>
+          <FolderOpen size={16} />
+          {m.project ? "更换项目文件夹" : "添加项目文件夹"}
+        </button>
         <WorkspaceFiles
           assets={assets}
           selected={m.refs}
@@ -292,7 +335,60 @@ function MaterialsPicker({
         />
       </div>
       {issue && <ErrorLine>{issue} 本次选择未加入。</ErrorLine>}
-      {!!m.files.length && (
+      {m.project && (
+        <div className="taskcase-project">
+          <div className="taskcase-row">
+            <strong>
+              {m.project.name} · {m.project.entries.length} 个文件 ·{" "}
+              {bytesLabel(
+                m.project.entries.reduce((n, e) => n + e.file.size, 0),
+              )}
+            </strong>
+            <button
+              type="button"
+              onClick={() => update({ project: undefined, confirmed: false })}
+            >
+              移除文件夹
+            </button>
+          </div>
+          <p className="muted">
+            只提交下方清单里的源码和文本，保留相对路径，合计最多 10 MB。已跳过{" "}
+            {m.project.skipped}{" "}
+            个文件，包括隐藏文件、依赖目录和不支持的格式。请核对清单并移除敏感内容。
+          </p>
+          <details>
+            <summary>核对文件清单</summary>
+            <ul className="task-material-files">
+              {m.project.entries.map((entry) => (
+                <li key={entry.path}>
+                  <span>
+                    {entry.path} · {bytesLabel(entry.file.size)}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label={"移除 " + entry.path}
+                    onClick={() => {
+                      const project = m.project!;
+                      const entries = project.entries.filter(
+                        (e) => e !== entry,
+                      );
+                      update({
+                        project: entries.length
+                          ? { ...project, entries }
+                          : undefined,
+                        confirmed: false,
+                      });
+                    }}
+                  >
+                    <X size={14} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </details>
+        </div>
+      )}
+      {(!!m.files.length || m.project) && (
         <>
           <ul className="task-material-files">
             {m.files.map((file) => (
@@ -304,7 +400,10 @@ function MaterialsPicker({
                   type="button"
                   aria-label={"移除 " + file.name}
                   onClick={() =>
-                    update({ files: m.files.filter((f) => f !== file) })
+                    update({
+                      files: m.files.filter((f) => f !== file),
+                      confirmed: false,
+                    })
                   }
                 >
                   <X size={14} />
@@ -419,13 +518,14 @@ function CreateTask({
       onDraft({ ...draft, submission });
     }
     try {
+      const prepared = await prepareMaterials(materials);
       let task: TaskCase = await post(base, {
         ...body,
         idempotency_key: submission.key,
       });
       if (attaching) {
         try {
-          task = await submitMaterials(task.id, materials);
+          task = await submitMaterials(task.id, prepared);
           if (consent) task = await post(path(task.id) + "/authorize-cloud");
         } catch (e) {
           notify(
@@ -873,6 +973,8 @@ function Requirements({
                   {profile.page_count != null
                     ? ` · ${profile.page_count} 页`
                     : ""}
+                  {profile.file_count != null &&
+                    ` · 项目文件 ${profile.file_count} 个`}
                 </span>
                 {!!profile.fields?.length && (
                   <small>包含内容：{profile.fields.join("、")}</small>
@@ -912,7 +1014,12 @@ function Requirements({
                 setSaving(true);
                 setError("");
                 try {
-                  onChange(await submitMaterials(task.id, materials));
+                  onChange(
+                    await submitMaterials(
+                      task.id,
+                      await prepareMaterials(materials),
+                    ),
+                  );
                   setMaterials(emptyMaterials());
                 } catch (e) {
                   setError((e as Error).message);
@@ -1136,8 +1243,44 @@ function DataApi({ task }: { task: TaskCase }) {
   );
 }
 
+function Citations({ items }: { items?: TaskCitation[] }) {
+  if (!items?.length) return null;
+  return (
+    <details className="taskcase-citations">
+      <summary>查看原文证据 · {items.length} 条</summary>
+      <ol>
+        {items.map((c, i) => (
+          <li key={c.id || i}>
+            <strong>
+              {c.id ? `[${c.id}] ` : ""}
+              {c.source}
+            </strong>
+            <small>{c.location}</small>
+            {citationSourceUrl(c) && (
+              <a
+                className="taskcase-source-link"
+                href={citationSourceUrl(c)!}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                查看原件{c.page ? ` · 第 ${c.page} 页` : ""}
+              </a>
+            )}
+            <blockquote>{c.excerpt}</blockquote>
+            {c.quote_truncated && (
+              <p className="taskcase-muted">摘录已截断，请查看原件上下文。</p>
+            )}
+          </li>
+        ))}
+      </ol>
+    </details>
+  );
+}
+
 function Result({ task }: { task: TaskCase }) {
   const result = task.result!;
+  const shown = new Set(result.deliveries?.flatMap((item) => item.missing));
+  const remaining = result.missing?.filter((gap) => !shown.has(gap));
   // Legacy API projections include every successful sandbox exit as an artifact.
   // Only generated_files identifies outputs actually referenced by this delivery.
   const reportArtifacts = (result.artifacts || []).filter(
@@ -1162,9 +1305,25 @@ function Result({ task }: { task: TaskCase }) {
           这是一份部分交付，以下缺口尚未解决。请结合证据和适用范围使用。
         </p>
       )}
-      {!!result.answer && (
-        <div className="taskcase-answer">{result.answer}</div>
-      )}
+      {result.deliveries?.length
+        ? result.deliveries.map((item) => (
+            <article
+              key={item.artifact_id}
+              className="taskcase-delivery-result"
+            >
+              <h3>{item.name}</h3>
+              <div className="taskcase-answer">{item.answer}</div>
+              <Citations items={item.citations} />
+              {!!item.missing.length && (
+                <p className="taskcase-notice">
+                  待补充　{item.missing.join("、")}
+                </p>
+              )}
+            </article>
+          ))
+        : !!result.answer && (
+            <div className="taskcase-answer">{result.answer}</div>
+          )}
       {!!result.generated_files?.length && (
         <div className="taskcase-generated-files">
           <h3>{task.status === "partial" ? "部分交付文件" : "交付文件"}</h3>
@@ -1228,48 +1387,17 @@ function Result({ task }: { task: TaskCase }) {
           </ul>
         </div>
       )}
-      {!!result.missing?.length && (
+      {!!remaining?.length && (
         <div className="taskcase-notice">
           <strong>未解决的缺口</strong>
           <ul>
-            {result.missing.map((w, i) => (
+            {remaining.map((w, i) => (
               <li key={i}>{w}</li>
             ))}
           </ul>
         </div>
       )}
-      {!!result.citations?.length && (
-        <details className="taskcase-citations">
-          <summary>查看原文证据 · {result.citations.length} 条</summary>
-          <ol>
-            {result.citations.map((c, i) => (
-              <li key={c.id || i}>
-                <strong>
-                  {c.id ? `[${c.id}] ` : ""}
-                  {c.source}
-                </strong>
-                <small>{c.location}</small>
-                {citationSourceUrl(c) && (
-                  <a
-                    className="taskcase-source-link"
-                    href={citationSourceUrl(c)!}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    查看原件{c.page ? ` · 第 ${c.page} 页` : ""}
-                  </a>
-                )}
-                <blockquote>{c.excerpt}</blockquote>
-                {c.quote_truncated && (
-                  <p className="taskcase-muted">
-                    摘录已截断，请查看原件上下文。
-                  </p>
-                )}
-              </li>
-            ))}
-          </ol>
-        </details>
-      )}
+      {!result.deliveries?.length && <Citations items={result.citations} />}
       {!!reportArtifacts.length && (
         <div className="taskcase-artifacts">
           {reportArtifacts.map((a, i) =>

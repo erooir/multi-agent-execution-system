@@ -17,6 +17,9 @@ _FIELDS = (
     "domain",
     "tags",
     "available",
+    "unavailable_reason",
+    "specialist",
+    "limited_method",
     "capacity",
     "required_input_names",
     "physical_output_port",
@@ -35,7 +38,7 @@ def summary(catalog):
         row.setdefault("available", True)
         row["details_status"] = "AVAILABLE_ON_INSPECTION"
         if "agent_id" in item:
-            row["description"] = item.get("name", item["description"])
+            row["description"] = item["description"][:140]
         if required := item.get("input_schema", {}).get("required"):
             row["required_input_fields"] = list(required)
         view["capabilities"].append(row)
@@ -98,18 +101,44 @@ class Disclosure:
             return {
                 "status": "DETAILS_AVAILABLE_REVIEW_BEFORE_COMMIT",
                 "revision": revision,
-                "capability_details": details,
-                "instruction": "Review this information, then correct any issues or explicitly submit the ready revision.",
+                "new_capabilities": [v["id"] for v in details],
+                "instruction": "Review selected_capability_details in the current context, then correct any issues or explicitly submit the ready revision.",
             }
         return None
 
     def _details_in_context(self):
         known = self.journal.get("capability_disclosures", {})
         selected = set(self._selected(self.workspace.plan))
-        return {
+        context = {
             "selected_capability_details": [row["details"] for k, row in known.items() if k in selected],
             "inspected_capability_details": [row["details"] for k, row in known.items() if k not in selected],
         }
+        # Agent assignments commonly share the same schema. Reference its first occurrence
+        # in this packet only. Stored evidence and explicit inspections stay complete.
+        if not self.adapter.draft:
+            owners = {}
+            for items in context.values():
+                for index, item in enumerate(items):
+                    compact = dict(item)
+                    for kind in ("tool_details", "skills"):
+                        definitions = []
+                        for spec in item.get(kind, []):
+                            key = kind, digest(spec)
+                            if key in owners:
+                                definitions.append(
+                                    {
+                                        "id": spec["id"],
+                                        "version": spec.get("version"),
+                                        "same_definition_as": owners[key],
+                                    }
+                                )
+                            else:
+                                owners[key] = item["id"]
+                                definitions.append(spec)
+                        if definitions:
+                            compact[kind] = definitions
+                    items[index] = compact
+        return context
 
     def _check_disclosures(self, plan):
         if not self.progressive:

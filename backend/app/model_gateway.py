@@ -26,6 +26,7 @@ from .config import (
     BUDGET_LEDGER_PATH,
     DATA_DIR,
     MAX_OUTPUT_TOKENS,
+    MAX_REASONING_TOKENS,
     MODEL_ID,
     PRICED_MODEL_IDS,
     get_api_key,
@@ -38,6 +39,20 @@ from .config import (
 INPUT_RATE = 4.0
 OUTPUT_RATE = 16.0
 HARD_CAP = 300.0
+
+# Keep the provider-specific switch at the only paid model boundary. The
+# ordinary extraction/tool loop is independent of planning and review calls.
+DEEPSEEK_EFFORT = {
+    "task_case_planning": "high",
+    "task_case_replanning": "high",
+    "task_case_plan_correction": "high",
+    "task_case_capability_review": "high",
+    "task_case_data_gap_review": "high",
+    "workflow_draft_planning": "high",
+    "planning_consultation": "low",
+    "planning_consultation_complex": "high",
+    "v2_independent_review": "high",
+}
 
 
 class SDKMetadataOnly(logging.Filter):
@@ -605,6 +620,14 @@ class MeteredTransport(httpx.AsyncBaseTransport):
     def __init__(self, ledger: BudgetLedger, purpose: str, run_id=None, inner=None, *, upstream=None):
         self.ledger, self.purpose, self.run_id = ledger, purpose, run_id
         self.upstream = upstream
+        self.effort = None if upstream else DEEPSEEK_EFFORT.get(purpose)
+        self.output_limit = (
+            upstream.max_output_tokens
+            if upstream
+            else MAX_REASONING_TOKENS
+            if self.effort == "high"
+            else MAX_OUTPUT_TOKENS
+        )
         self.required_first_tool: str | None = None
         self.required_tool_completed: Callable[[], bool] | None = None
         self.auto_tool_rounds: int | None = None
@@ -761,7 +784,7 @@ class MeteredTransport(httpx.AsyncBaseTransport):
         if any(tool.get("type", "function") != "function" for tool in payload.get("tools", [])):
             raise RuntimeError("模型网关不允许额外计费的内置服务工具")
         output_cap = payload.get("max_tokens", payload.get("max_completion_tokens", 0))
-        output_limit = self.upstream.max_output_tokens if self.upstream else MAX_OUTPUT_TOKENS
+        output_limit = self.output_limit
         if type(output_cap) is not int or not 1 <= output_cap <= output_limit:
             raise RuntimeError(f"模型请求必须指定不超过{output_limit} tokens的输出上限")
         if "max_completion_tokens" in payload and payload["max_completion_tokens"] != output_cap:
@@ -994,6 +1017,13 @@ class ModelGateway:
         from openai import AsyncOpenAI
 
         upstream = transport.upstream
+        settings = get_settings()
+        output_limit = min(
+            transport.output_limit,
+            settings.get("reasoning_max_output_tokens", settings["max_output_tokens"])
+            if transport.effort == "high"
+            else settings["max_output_tokens"],
+        )
         client = AsyncOpenAI(
             api_key=api_key,
             base_url=upstream.base_url if upstream else "https://api.deepseek.com",
@@ -1004,16 +1034,7 @@ class ModelGateway:
             "id": transport.model_id,
             "api_key": api_key,
             "async_client": client,
-            "max_tokens": min(
-                max(
-                    1,
-                    max_tokens
-                    if max_tokens is not None
-                    else (upstream.max_output_tokens if upstream else MAX_OUTPUT_TOKENS),
-                ),
-                get_settings()["max_output_tokens"],
-                upstream.max_output_tokens if upstream else MAX_OUTPUT_TOKENS,
-            ),
+            "max_tokens": output_limit if max_tokens is None else max(1, min(max_tokens, output_limit)),
             "retries": 0,
             "max_retries": 0,
             "request_params": {"response_format": {"type": "json_object"}} if json_mode else None,
@@ -1028,7 +1049,8 @@ class ModelGateway:
                 **(params["request_params"] or {}),
                 "extra_body": {"chat_template_kwargs": {"enable_thinking": upstream.enable_thinking}},
             }
-        return OpenAIChat(**params) if upstream else DeepSeek(**params, use_thinking=False)
+            return OpenAIChat(**params)
+        return DeepSeek(**params, use_thinking=bool(transport.effort), reasoning_effort=transport.effort)
 
     @model_routing.routed
     async def complete(
@@ -1054,9 +1076,12 @@ class ModelGateway:
                 if upstream
                 else "未配置模型密钥 DEEPSEEK_API_KEY_ZX",
             )
-        if len(str(prompt).encode("utf-8")) + len(system.encode("utf-8")) > 200_000:
+        # Planning and joint review can include many independent outputs. The
+        # transport enforces the true deployment window and the full priced bound.
+        input_limit = 1_000_000 if purpose in DEEPSEEK_EFFORT else 200_000
+        if len(str(prompt).encode("utf-8")) + len(system.encode("utf-8")) > input_limit:
             raise ModelCallError(
-                "model_input_too_large", "模型评审或执行上下文超过200KB，请缩小资料或交付范围"
+                "model_input_too_large", f"本次请求超过 {input_limit // 1000} KB，请缩小资料或交付范围"
             )
         from agno.agent import Agent
         from agno.media import Image
@@ -1066,7 +1091,7 @@ class ModelGateway:
         )
         async with httpx.AsyncClient(
             transport=transport,
-            timeout=upstream.timeout_seconds if upstream else 90,
+            timeout=upstream.timeout_seconds if upstream else 240 if transport.effort else 90,
             follow_redirects=False,
         ) as http_client:
             # Agno's native schema format must reach the self-hosted endpoint.
@@ -1103,8 +1128,6 @@ class ModelGateway:
                     for m in prompt
                 ):
                     raise ValueError("规划消息格式无效")
-                if not upstream:
-                    model.temperature = 0
                 if json_mode or output_schema:
                     prompt = [
                         *prompt[:-1],

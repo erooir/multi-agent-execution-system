@@ -22,6 +22,17 @@ export type TaskAsset = {
   bytes?: number;
   source_version?: string;
 };
+export type TaskCitation = {
+  source: string;
+  source_id?: string;
+  location: string;
+  excerpt: string;
+  id?: string;
+  quote_truncated?: boolean;
+  source_url?: string;
+  page?: number;
+};
+
 export type TaskCase = {
   id: string;
   project_id: string;
@@ -48,6 +59,7 @@ export type TaskCase = {
     readable?: boolean;
     fields?: string[];
     record_count?: number | null;
+    file_count?: number;
     page_count?: number | null;
     status?: string;
     issues?: string[];
@@ -71,16 +83,15 @@ export type TaskCase = {
   task_id?: string | null;
   result?: {
     answer?: string;
-    citations?: {
-      source: string;
-      source_id?: string;
-      location: string;
-      excerpt: string;
-      id?: string;
-      quote_truncated?: boolean;
-      source_url?: string;
-      page?: number;
+    deliveries?: {
+      name: string;
+      artifact_id: string;
+      answer: string;
+      citations?: TaskCitation[];
+      quality_status: string;
+      missing: string[];
     }[];
+    citations?: TaskCitation[];
     tables?: AnswerTable[];
     maps?: AnswerMap[];
     artifacts?: Record<string, any>[];

@@ -244,6 +244,48 @@ async def test_consultant_is_read_only_shares_request_budget_and_reserves_main_t
     assert result["calls"] == 2 and result["events"][0]["status"] == "NOT_CALLED"
 
 
+async def test_identical_reads_stop_but_distinct_observations_can_extend_a_plan(jobs):
+    same = action("inspect_source", source="a", max_chars=1)
+    stalled = session(same, same, same, adaptive=True, max_requests=12)
+    result = await stalled.run()
+    assert result["status"] == "INCOMPLETE" and result["reason"] == "no_progress" and result["calls"] == 3
+    assert not jobs
+    varied = session(
+        *(action("query_capabilities", query=q) for q in ["model", "reason", "推理", "创作", "整合", "上游"]),
+        same,
+        action("inspect_source", source="a", start=1, max_chars=1),
+        compute(),
+        adaptive=True,
+        max_requests=12,
+    )
+    assert varied._remaining() == 8 and varied.max_compute_runs == 4
+    result = await varied.run()
+    assert result["status"] == "COMMITTED" and result["calls"] == 9 and result["expanded"]
+    assert varied.max_compute_runs == 6 and varied.max_seconds == 1800
+
+
+def test_execution_budget_is_assigned_after_planning_and_cycles_are_independent_of_size():
+    from itertools import pairwise
+    from types import SimpleNamespace
+
+    from backend.app.platform.runtime import autonomous_ceiling, planned_request_limit
+
+    plan = valid()
+    adapter = TaskAdapter([], [], [])
+    nodes = [node("step" + str(i)) for i in range(32)]
+    for prev, n in pairwise(nodes):
+        n["depends_on"].append(prev["id"])
+    plan["nodes"] = nodes
+    plan["deliveries"][0]["node"] = nodes[-1]["id"]
+    assert not [e for e in adapter.validate(plan, {}, adapter.catalog) if e["severity"] == "ERROR"]
+    assert planned_request_limit(nodes, 12) > 32 + 12 + 1
+    assert planned_request_limit([{"tool_ids": ["a"]}] * 32, 12) > planned_request_limit(nodes, 12)
+    assert planned_request_limit(nodes, 250) == autonomous_ceiling(None)
+    assert autonomous_ceiling(SimpleNamespace(max_task_requests=40)) == 40
+    nodes.append(node("extra"))
+    assert any(e["code"] == "NODE_LIMIT" for e in adapter.validate(plan, {}, adapter.catalog))
+
+
 async def test_no_direct_plan_or_unregistered_tool_and_no_truncated_submission(jobs):
     err = model_gateway.ModelOutputTruncated({"request_id": "charged"})
     p = session(valid(), action("update_plan", plan=valid()), err, compute())
@@ -372,6 +414,28 @@ async def test_consultant_inspection_never_confirms_the_main_planners_choice(job
         await progressive_session(journal=changed).run()
 
 
+def test_shared_tool_details_are_sent_once_but_each_grant_remains_verifiable():
+    tool = {"id": "read", "name": "read_source", "version": 1, "input_schema": {"description": "x" * 6000}}
+    roles = [
+        {"id": f"role{i}", "name": f"role{i}", "current_version": 1, "tool_refs": [{"tool_id": "read"}]}
+        for i in range(32)
+    ]
+    planner = progressive_session(adapter=TaskAdapter([tool], [], roles))
+    plan = planner.workspace._state["plan"]
+    plan["nodes"] = [{**node(f"n{i}"), "capability_id": "agent." + a["id"]} for i, a in enumerate(roles)]
+    planner.journal["pending"] = {"logical_id": "main/0"}
+    message = planner._review_new_capabilities(plan, 0)
+    assert len(message["new_capabilities"]) == 32 and "x" * 6000 not in str(message)
+    packet = planner._messages()[0]["content"]
+    assert packet.count("x" * 6000) == 1 and len(packet.encode()) < 100000
+    shared = json.loads(packet)["selected_capability_details"]
+    assert len(shared) == 32 and shared[1]["tool_details"][0]["same_definition_as"] == "agent.role0"
+    planner._check_disclosures(plan)
+    assert (
+        planner._inspect_capability("agent.role1")["tool_details"][0]["input_schema"] == tool["input_schema"]
+    )
+
+
 async def test_explicit_inspection_can_precede_compute_and_uses_real_binding(monkeypatch):
     tools = [
         {
@@ -475,6 +539,51 @@ async def test_structured_material_is_read_in_pinned_windows(jobs, mime, content
     for change in ({"classification": "local"}, {"checksum": "wrong"}):
         with pytest.raises(PermissionError):
             progressive_session(task=task, inputs=[{**asset, **change}])
+
+
+async def test_project_planner_lists_and_searches_only_the_selected_snapshot(jobs):
+    from backend.app.platform.asset_originals import PROJECT_HEADER
+
+    text = PROJECT_HEADER + '["api/index.ts",5]\n甲📦\r\nx\n["前端/index.ts",1]\n乙\n'
+    pin = hashlib.sha256(text.encode()).hexdigest()
+    task = task_input()
+    task["public_sources"]["a"].update(sha256=pin, profile={"project_directory": True})
+    asset = {
+        "id": "a",
+        "classification": "public",
+        "media_type": "text/plain",
+        "checksum": pin,
+        "content": text,
+    }
+    planner = progressive_session(
+        action("list_project", source="a", limit=1),
+        action("list_project", source="a", directory="api/"),
+        action("search_project", source="a", query="x", directory="api"),
+        action("read_project_file", source="a", path="api/index.ts", start=4),
+        action("read_project_file", source="a", path="前端/index.ts"),
+        compute(),
+        action("submit_candidate", run=1, expected_revision=1),
+        task=task,
+        inputs=[asset],
+    )
+    result = await planner.run()
+    assert result["candidate_run"] == 1
+    assert [a["file_read"]["path"] for a in result["activity"] if a.get("file_read")] == [
+        "api/index.ts",
+        "前端/index.ts",
+    ]
+    assert "甲📦" not in str(result["activity"])
+    root, folder, search, first, second = jobs[0]["observations"]
+    assert root["next_start"] == 1 and root["entries"] == [{"path": "api/", "type": "directory"}]
+    assert folder["entries"][0]["source_start"] == text.index("甲")
+    assert len(search["matches"]) == 1 and search["matches"][0]["line"] == 2
+    assert first["text"] == "x" and first["source_start"] == text.index("\nx") + 1
+    assert first["line"] == 2 and second["text"] == "乙"
+    for path in ("../outside.py", "/etc/hosts", "C:\\private\\a.txt", "index.ts"):
+        with pytest.raises(ToolError):
+            planner.sources.read_project_file("a", path)
+    with pytest.raises(ToolError):
+        planner.sources.list_project("other")
 
 
 def test_large_source_late_window_and_search_never_use_preview_or_local_path():

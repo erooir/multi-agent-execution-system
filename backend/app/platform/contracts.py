@@ -177,6 +177,12 @@ class AutonomousTextResult(AgentTextResult):
     )
 
 
+class NamedResults(Contract):
+    """One independent text, evidence set and gap list per declared output."""
+
+    outputs: dict[str, AutonomousTextResult] = Field(min_length=1)
+
+
 class ImageRegionEvidence(Contract):
     model_config = ConfigDict(extra="ignore")
     source_id: str

@@ -102,6 +102,8 @@ export const reasonNames: Record<string, string> = {
   planning_context_changed: "生成流程时资料或可用能力发生了变化，请重新生成。",
   planning_token_limit: "规划内容过长，请精简目标或分批处理资料。",
   planning_timeout: "生成流程超时，请检查模型服务后重试。",
+  planning_no_progress:
+    "规划连续三次重复同一结果，已停止。可补充资料或调整交付要求后再试。",
   plan_capability_unavailable:
     "尚未生成可执行的流程。请查看流程检查记录，简化目标或补充所需能力后重试。",
   invalid_draft_plan: "草稿生成未通过检查，请补充处理顺序或允许更多规划次数。",

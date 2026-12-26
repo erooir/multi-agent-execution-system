@@ -41,6 +41,7 @@ PRICED_MODEL_IDS = frozenset({"deepseek-flash", "deepseek-v4-flash"})
 BUDGET_LIMIT_CNY = 300.0
 DEFAULT_OUTPUT_TOKENS = 8000
 MAX_OUTPUT_TOKENS = 8000
+MAX_REASONING_TOKENS = 16000  # Shared by reasoning and the final JSON response.
 settings = SimpleNamespace(
     DATA_DIR=DATA_DIR,
     data_dir=DATA_DIR,
@@ -269,6 +270,11 @@ def get_settings() -> dict:
             upstream.max_output_tokens if upstream else MAX_OUTPUT_TOKENS,
         ),
         "request_timeout_seconds": upstream.timeout_seconds if upstream else 90,
+        "reasoning_max_output_tokens": (
+            upstream.max_output_tokens
+            if upstream
+            else min(int(saved.get("max_output_tokens", MAX_REASONING_TOKENS)), MAX_REASONING_TOKENS)
+        ),
         "key_configured": bool(get_api_key()),
         "deployment": "localhost",
         "telemetry_enabled": False,

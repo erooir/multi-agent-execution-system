@@ -317,6 +317,66 @@ def catalog(repository=None, *, include_readiness=True):
     return result
 
 
+def analysis_grant(agent):
+    """The enclosing task may be autonomous, but its nodes use the published role's grant."""
+    return next(
+        (
+            kind
+            for kind in ("autonomous_analysis", "text_analysis", "source_summary")
+            if kind in agent.get("capabilities", []) and kind in agent.get("tool_ids", [])
+        ),
+        None,
+    )
+
+
+def step_sources(plan, inputs):
+    """Explicit source bindings narrow all tool readers. Older flows grant all task inputs."""
+    ids = {b["source"] for b in plan.get("inputs", []) if b["kind"] == "PUBLIC"}
+    return [item for item in inputs if item["id"] in ids] if ids else inputs
+
+
+def freeze_step(version, step):
+    """Bind a published version to one assignment without changing its instructions or grants in storage."""
+    instructions = version.get("instructions", "")
+    if step["instructions"] and step["instructions"] != instructions:
+        instructions += f"\n本流程节点要求：{step['instructions']}"
+    if version.get("limited_method"):
+        instructions += "\n" + version["limited_method"]
+    return {
+        **granted_bindings(version, step),
+        "id": version["agent_id"],
+        "planned_node_id": step["id"],
+        "instructions": instructions,
+    }
+
+
+def granted_bindings(version, grant):
+    """Only narrow a frozen version. Never acquire dependencies from the current installation."""
+    frozen = {
+        **version,
+        "tool_refs": [r for r in version.get("tool_refs", []) if r["tool_id"] in grant["tool_ids"]],
+        "skill_refs": [r for r in version.get("skill_refs", []) if r["skill_id"] in grant["skill_ids"]],
+    }
+    frozen["runtime_bindings"] = freeze_bindings(
+        frozen, catalogue=version.get("runtime_bindings") or {"tools": [], "skills": [], "mcp_servers": []}
+    )
+    return frozen
+
+
+def freeze_assignment(team, step):
+    """A repeated role gets one assignment per graph node. Members retain their own grants."""
+    assignments = []
+    parents = {}
+    for suffix, member in team:
+        node = {**step, "id": step["id"] + suffix}
+        if suffix:
+            node["instructions"] = parents[suffix.rsplit(".", 1)[0]]
+        frozen = freeze_step(member, node)
+        parents[suffix] = frozen["instructions"]
+        assignments.append(frozen)
+    return assignments
+
+
 def capability_readiness(catalogue):
     """Operational readiness is separate from immutable capability definitions."""
     import importlib.metadata

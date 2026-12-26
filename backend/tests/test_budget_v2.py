@@ -2,6 +2,7 @@
 
 import asyncio
 import concurrent.futures
+import json
 from types import SimpleNamespace
 
 import httpx
@@ -16,6 +17,63 @@ from backend.app.model_gateway import (
     ModelRequestCancelled,
     request_scope,
 )
+
+
+async def test_deepseek_real_sdk_serializes_reasoning_for_planning_only(tmp_path, monkeypatch):
+    from backend.app import model_gateway as gateway
+
+    ledger = BudgetLedger(tmp_path / "planning.sqlite3")
+    client = ModelGateway(ledger)
+    monkeypatch.setenv("HANGZHI_MODEL_ROUTE", "deepseek")
+    monkeypatch.setenv("DEEPSEEK_API_KEY_ZX", "synthetic")
+    monkeypatch.setenv("HANGZHI_OFFLINE", "false")
+    settings = {"max_output_tokens": 8000, "reasoning_max_output_tokens": 16000, "budget_limit_cny": 300}
+    monkeypatch.setattr(gateway, "get_settings", lambda: settings)
+    sent = []
+
+    async def fake_provider(self, request):
+        payload = json.loads(request.content)
+        sent.append(payload)
+        return httpx.Response(
+            200,
+            request=request,
+            json={
+                "id": "synthetic",
+                "object": "chat.completion",
+                "created": 1,
+                "model": payload["model"],
+                "choices": [
+                    {
+                        "index": 0,
+                        "finish_reason": "stop",
+                        "message": {
+                            "role": "assistant",
+                            "content": '{"value":1}',
+                            "reasoning_content": "PRIVATE_TEST_MARKER",
+                        },
+                    }
+                ],
+                "usage": {"prompt_tokens": 20, "completion_tokens": 10, "total_tokens": 30},
+            },
+        )
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", fake_provider)
+    with request_scope("planning", 2, True):
+        for purpose, effort in {**gateway.DEEPSEEK_EFFORT, "task_case_requirements": None}.items():
+            answer = await client.complete(
+                [{"role": "user", "content": "合成任务"}], purpose=purpose, json_mode=True
+            )
+            assert "PRIVATE_TEST_MARKER" not in str(answer)
+            body = sent[-1]
+            assert body["thinking"]["type"] == ("enabled" if effort else "disabled")
+            assert "temperature" not in body
+            assert body.get("reasoning_effort") == effort
+            assert body["max_tokens"] == (16000 if effort == "high" else 8000)
+        settings["reasoning_max_output_tokens"] = 1024
+        await client.complete("合成任务", purpose="task_case_planning")
+        assert sent[-1]["max_tokens"] == 1024
+    usage = ledger.usage(run_id="planning")
+    assert usage["request_count"] == len(sent) and usage["output_tokens"] == len(sent) * 10
 
 
 def test_task_cap_is_atomic_and_cannot_be_expanded(tmp_path):

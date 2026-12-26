@@ -50,6 +50,42 @@ def upload_limit(filename):
     return UPLOAD_MAX if media.startswith(("audio/", "video/")) else 10_000_000
 
 
+PROJECT_HEADER = "HANGZHI-PROJECT/1\n"
+
+
+def project_index(text):
+    """Map portable relative names to character offsets in one immutable UTF-8 source."""
+    if not text.startswith(PROJECT_HEADER):
+        raise ValueError("invalid_project_header")
+    offset = len(PROJECT_HEADER)
+    files = {}
+    while offset < len(text):
+        marker = text.index("\n", offset, offset + 2048)
+        record = json.loads(text[offset:marker])
+        if not isinstance(record, list) or len(record) != 2:
+            raise ValueError("invalid_project_entry")
+        path, length = record
+        if (
+            not isinstance(path, str)
+            or len(path) > 800
+            or path in files
+            or not all(valid_filename(part) and not part.startswith(".") for part in path.split("/"))
+            or type(length) is not int
+            or length < 0
+            or len(files) >= 5000
+        ):
+            raise ValueError("invalid_project_entry")
+        start = marker + 1
+        end = start + length
+        if text[end : end + 1] != "\n" or "\0" in text[start:end]:
+            raise ValueError("invalid_project_body")
+        files[path] = (start, end)
+        offset = end + 1
+    if not files:
+        raise ValueError("empty_project")
+    return files
+
+
 def file_fields(filename, content, *, csv_encoding="utf-8"):
     suffix = Path(filename).suffix.lower()
     media = MEDIA.get(suffix)
@@ -88,6 +124,12 @@ def file_fields(filename, content, *, csv_encoding="utf-8"):
                     json.dumps(value, ensure_ascii=False, allow_nan=False).encode()
                 except (ValueError, RecursionError):
                     s.fail("invalid_json", f"「{filename}」的 JSON 格式或数值无效", 422)
+            if filename.endswith(".project.txt") and value.startswith(PROJECT_HEADER):
+                try:
+                    project_index(value)
+                except (ValueError, RecursionError):
+                    s.fail("invalid_project", "项目文件清单或正文不完整，请重新选择项目文件夹。", 422)
+                value = None  # The task and every revision reference just the frozen original.
             if legacy or len(content) > 1_900_000:
                 value = None  # Read the verified file on demand instead of copying it into every snapshot.
     return {"modality": modality, "media_type": media, "content": value}

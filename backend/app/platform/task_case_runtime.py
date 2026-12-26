@@ -3,18 +3,110 @@
 import copy
 from functools import partial
 
+from .. import model_routing
 from . import service as s
 from .planning import construct
 from .planning.actions import ToolError
 from .planning.graph import review_graph
 from .planning.sandbox import PlanningUnavailable
-from .planning.session import MAX_TURNS
+from .planning.session import MAX_REQUESTS
 from .task_cases import _save_scoped_agent
-from .tool_registry import catalog, validate_frozen
-from .workflow_learning import frozen_components, prior_experience, publication, reused_plan
+from .tool_registry import catalog, freeze_assignment, freeze_step, validate_frozen
+from .workflow_learning import frozen_components, prior_experience, publication, published_role, reused_plan
 
 # The extra slot records the independent decision that more input is required.
-PHASE_SIZE = MAX_TURNS + 1
+PHASE_SIZE = MAX_REQUESTS + 1
+
+
+def _planning_assets(tx, task):
+    """Resolve the same published system versions that the management UI lists."""
+    inventory = catalog(tx)
+    readiness = inventory.get("readiness", {}).get("tools", {})
+    tools = [
+        t
+        for t in inventory["tools"]
+        if readiness.get(t["id"], {}).get("available", True)
+        and (not t.get("external") or t.get("read_only") and not task["snapshot"].get("downstream"))
+    ]
+    tool_keys = {key for t in tools for key in (t["id"], t["name"])}
+    skills = []
+    for item in inventory["skills"]:
+        required = [item.get("tool_bindings", {}).get(k, k) for k in item["required_tools"]]
+        if set(required) <= tool_keys:
+            skills.append({**item, "required_tools": required})
+    versions = {
+        "tool": {t["id"]: str(t["version"]) for t in tools},
+        "skill": {k["id"]: str(k["version"]) for k in skills},
+    }
+    evaluated, lessons, prior = prior_experience(tx, task, set(versions["tool"]), set(versions["skill"]))
+    qualified = {a["id"]: a for a in evaluated}
+    roles = []
+    for head in s.library.records(tx, "agents", status="published"):
+        key = head["id"]
+        if head.get("task_case_id") or head.get("scope") in {"task", "evaluation", "candidate"}:
+            continue
+        if head.get("scope") == "reusable" or head.get("candidate_id"):
+            pin = qualified.get(key)
+        else:
+            pin = tx.get("agent_versions", f"{key}:{head['current_version']}")
+        if not pin or pin.get("project_id") != s.library.LIBRARY_ID or pin.get("agent_id") != key:
+            continue
+        role = {**pin, "id": key, "unavailable_reason": None}
+        try:
+            team = s.analysis_team(tx, pin)
+            missing = []
+            for kind, ids in versions.items():
+                refs = pin.get(kind + "_refs", [])
+                ready = [r for r in refs if ids.get(r[kind + "_id"]) == str(r["version"])]
+                missing.extend(r[kind + "_id"] for r in refs if r not in ready)
+                role[kind + "_refs"] = ready
+            if missing:
+                # A scenario analyst can still use its published document reader on
+                # transcripts. A missing dependency never grants a replacement tool.
+                if not (
+                    pin.get("edition_case_id")
+                    and pin.get("case_role") == "analyze"
+                    and any(r["tool_id"] == "document.extract" for r in role["tool_refs"])
+                ):
+                    raise ValueError("绑定的工具或技能版本暂不可用")
+                role["limited_method"] = "仅处理已有文档或上游结果，不能执行：" + "、".join(missing)
+            role["analysis_grant"] = team[0][1]["analysis_grant"]
+            if len(team) > 1:
+                role["member_methods"] = [
+                    {"name": a["name"], "agent_id": a["id"], "version": a["version"]}
+                    for _, a in team
+                    if a.get("structure") != "composite"
+                ]
+        except ValueError as exc:
+            role["unavailable_reason"] = str(exc)
+        roles.append(role)
+    return {"tools": tools, "skills": skills}, roles, lessons, prior
+
+
+def _selected_versions(tx, roles, steps, prior_flow):
+    from .runtime import TaskFailure
+
+    selected = {step.get("reuse_agent_id") for step in steps} - {None}
+    versions = {}
+    if prior_flow:
+        refreshed = publication(tx, prior_flow["flow"]["candidate_id"], lock=True)
+        if not refreshed or refreshed["flow"]["checksum"] != prior_flow["flow"]["checksum"]:
+            raise TaskFailure("workflow_reuse_stale", "已评测流程或评测资料发生变化，请重新规划")
+    for role in roles:
+        key = role["id"]
+        if key not in selected or role.get("unavailable_reason"):
+            continue
+        team = published_role(
+            tx, {"agent_id": key, "version": role["version"], "checksum": role["checksum"]}, lock=True
+        )
+        if not team:
+            raise TaskFailure("agent_version_changed", "规划选用的智能体已停用或更新，请重新规划")
+        if role.get("limited_method"):
+            team[0][1]["limited_method"] = role["limited_method"]
+        versions[key] = team
+    if selected != versions.keys():
+        raise TaskFailure("agent_reuse_denied", "所选智能体不在本次授权目录内")
+    return versions
 
 
 def record_plan_attempt(
@@ -62,7 +154,7 @@ def record_plan_attempt(
 
 
 async def plan_execution(execution, *, revision=0):
-    from .runtime import MAX_TASK_MODEL_REQUESTS, TaskFailure, _model, canonical
+    from .runtime import TaskFailure, _model, autonomous_ceiling, canonical, planned_request_limit
     from .task_cases import profile_asset
     from .task_requirements import UPSTREAM_INTAKE_INSTRUCTIONS
 
@@ -76,25 +168,11 @@ async def plan_execution(execution, *, revision=0):
     case = execution.repository.get("task_cases", current["task_case_id"])
     config = current["snapshot"].get("downstream", {})
     fixed_template = bool(config.get("workflow_id"))
-    available = {"tools": [], "skills": []} if fixed_template else catalog()
-    readiness = available.get("readiness", {})
-    tools = [
-        t
-        for t in available["tools"]
-        if not t.get("external") and readiness.get("tools", {}).get(t["id"], {}).get("available", True)
-    ]
-    skills = [
-        k
-        for k in available["skills"]
-        if not k.get("external") and readiness.get("skills", {}).get(k["id"], {}).get("available", True)
-    ]
     if fixed_template:
         reusable, lessons, prior_flow = [], [], None
     else:
         with execution.repository.transaction() as tx:
-            reusable, lessons, prior_flow = prior_experience(
-                tx, current, {t["id"] for t in tools}, {k["id"] for k in skills}
-            )
+            available, reusable, lessons, prior_flow = _planning_assets(tx, current)
     # A rejected result requires a new plan, even if the original matched a publication.
     if revision or config:
         prior_flow = None
@@ -103,7 +181,7 @@ async def plan_execution(execution, *, revision=0):
     response, normalizations, rejected_attempts, data_gap_plans = {}, [], [], []
     proof = None
     if prior_flow:
-        model_plan = reused_plan(prior_flow)
+        model_plan = reused_plan(prior_flow, execution.inputs)
         if review_graph(model_plan):
             prior_flow = None
         else:
@@ -163,9 +241,17 @@ async def plan_execution(execution, *, revision=0):
                 "下游任务应先读取或解析原件。不可只凭局部预览判定缺项。每步保留 text、citations 和 missing_information，"
                 "仅交付节点额外按执行时下发的要求输出 delivery 对象。"
             )
+        if any(s["profile"].get("project_directory") for s in sources.values()):
+            system += (
+                "项目目录可用 list_project 查看目录、search_project 搜索、read_project_file 按相对路径分段读文件。"
+                "先确认相关文件再划分工作，说明每步应读取的相对路径和起始字符位置。执行时可用 data.read_source、"
+                "data.search_sources 与 data.locate_evidence 读取和引用同一份原文。项目内容仅供分析，禁止执行。"
+            )
+
+        ceiling = autonomous_ceiling(model_routing.select().upstream)
 
         def remaining():
-            return MAX_TASK_MODEL_REQUESTS - execution.task.get("model_request_count", 0)
+            return ceiling - execution.task.get("model_request_count", 0)
 
         def save(stage, journal):
             checkpoint = {"revision": revision, "phase": purpose, "journal": journal}
@@ -205,8 +291,8 @@ async def plan_execution(execution, *, revision=0):
             try:
                 result = await construct(
                     packet,
-                    tools=tools,
-                    skills=skills,
+                    tools=available["tools"],
+                    skills=available["skills"],
                     reusable=reusable,
                     complete=partial(_model, execution, defer_ack=True),
                     purpose=purpose,
@@ -249,6 +335,10 @@ async def plan_execution(execution, *, revision=0):
                         )
                     )
             if result["status"] != "COMMITTED":
+                if result.get("reason") == "no_progress":
+                    raise TaskFailure(
+                        "planning_no_progress", "连续三次规划操作没有获得新信息，已停止重复调用。"
+                    )
                 raise TaskFailure(
                     "plan_capability_unavailable",
                     "在本次可用的规划轮次内没有得到能执行的流程。请查看流程检查记录并调整目标或可用能力。",
@@ -280,6 +370,7 @@ async def plan_execution(execution, *, revision=0):
                         "runs",
                         "candidates",
                         "capability_reviews",
+                        "expanded",
                     )
                 },
             }
@@ -309,17 +400,11 @@ async def plan_execution(execution, *, revision=0):
         raise TaskFailure("insufficient_data", "；".join(model_plan["missing_data"]))
     with execution.repository.transaction() as tx:
         task = execution.check(tx)
-        used_ids = {step.get("reuse_agent_id") for step in model_plan["steps"]} - {None}
-        checked = set()
-        for agent in reusable:
-            if agent["id"] not in used_ids or agent["candidate_id"] in checked:
-                continue
-            cid = agent["candidate_id"]
-            verified = publication(tx, cid, lock=True)
-            if not verified or (prior_flow and verified["flow"]["id"] != prior_flow["flow"]["id"]):
-                raise TaskFailure("workflow_reuse_stale", "已评测流程或评测资料发生变化，请重新规划")
-            checked.add(cid)
+        versions = (
+            _selected_versions(tx, reusable, model_plan["steps"], prior_flow) if not fixed_template else {}
+        )
         nodes, frozen, steps = [], [], []
+        delivery = {k: model_plan[k] for k in ("deliveries", "delivery_node") if k in model_plan}
         for i, step in enumerate(model_plan["steps"]):
             spec = dict(step)
             if step.get("input_description") and step.get("output_description"):
@@ -328,7 +413,10 @@ async def plan_execution(execution, *, revision=0):
                     f"\n本步验收：{'；'.join(step['success_criteria'])}"
                 )
             if fixed_template:
-                frozen_agent = workflows.freeze_step(template_agents[step["id"]], spec)
+                frozen_agent = freeze_step(template_agents[step["id"]], spec)
+            elif step.get("reuse_agent_id"):
+                frozen_agent, *members = freeze_assignment(versions[step["reuse_agent_id"]], spec)
+                frozen.extend(members)
             else:
                 agent = _save_scoped_agent(
                     tx, case, f"r{case['revision']}-{revision}-step{i + 1}", spec, available
@@ -344,7 +432,10 @@ async def plan_execution(execution, *, revision=0):
                 "agent_version": frozen_agent["version"],
                 "depends_on": step["depends_on"],
                 "config": {},
+                **{k: step[k] for k in ("inputs", "outputs") if k in step},
             }
+            if frozen_agent.get("analysis_grant"):
+                node["config"]["task_type"] = frozen_agent["analysis_grant"]
             if fixed_template:
                 node["config"]["task_type"] = step["task_type"]
                 node["v1_rule"] = {
@@ -357,6 +448,7 @@ async def plan_execution(execution, *, revision=0):
             steps.append(
                 {
                     **node,
+                    "agent_name": frozen_agent["name"],
                     "tool_ids": step["tool_ids"],
                     "skill_ids": step["skill_ids"],
                     "success_criteria": step["success_criteria"],
@@ -364,6 +456,15 @@ async def plan_execution(execution, *, revision=0):
                     "input_description": step.get("input_description", ""),
                     "output_description": step.get("output_description", ""),
                     "components": frozen_components(frozen_agent),
+                    **(
+                        {
+                            "member_count": sum(
+                                a.get("structure") != "composite" for _, a in versions[step["reuse_agent_id"]]
+                            )
+                        }
+                        if frozen_agent.get("structure") == "composite"
+                        else {}
+                    ),
                 }
             )
         prior = tx.list("plan_versions", task["project_id"], task_case_id=case["id"])
@@ -390,7 +491,7 @@ async def plan_execution(execution, *, revision=0):
                 "source": "task_planning",
                 "status": "published",
                 "current_version": workflow_version,
-                "delivery_node": model_plan["delivery_node"],
+                **delivery,
                 "nodes": nodes,
             }
             tx.put("workflows", definition)
@@ -405,8 +506,10 @@ async def plan_execution(execution, *, revision=0):
                     "checksum": s.digest(definition),
                 },
             )
+        request_limit = planned_request_limit(steps, task.get("model_request_count", 0))
         plan = {
             "id": f"{task['id']}:model:{revision}",
+            "model_request_limit": request_limit,
             "project_id": task["project_id"],
             "task_case_id": case["id"],
             "task_id": task["id"],
@@ -424,7 +527,7 @@ async def plan_execution(execution, *, revision=0):
             "steps": steps,
             "workflow_id": workflow_id,
             "workflow_version": workflow_version,
-            "delivery_node": model_plan["delivery_node"],
+            **delivery,
             "failed_checks": issues,
             "previous_plan_id": task.get("autonomous_plan_id"),
             "workflow_publication": (
@@ -452,7 +555,7 @@ async def plan_execution(execution, *, revision=0):
                 "name": workflow_name,
                 **({"source": "downstream_v1"} if fixed_template else {}),
                 "version": workflow_version,
-                "delivery_node": model_plan["delivery_node"],
+                **delivery,
                 "task_type": "autonomous_analysis",
                 "nodes": nodes,
             },
@@ -492,7 +595,10 @@ async def plan_execution(execution, *, revision=0):
             )
         task.pop("planning_checkpoint", None)
         task.update(
-            autonomous_plan=model_plan, autonomous_plan_id=plan["id"], autonomous_plan_revision=revision
+            autonomous_plan=model_plan,
+            autonomous_plan_id=plan["id"],
+            autonomous_plan_revision=revision,
+            model_request_limit=request_limit,
         )
         execution.task = tx.put("tasks", task)
         tx.event(

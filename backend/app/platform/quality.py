@@ -7,6 +7,10 @@ import math
 
 
 def text_of(asset: dict) -> str:
+    if asset.get("content_ref") and asset.get("content") is None and asset.get("media_type") == "text/plain":
+        from .runtime import _read_content
+
+        return _read_content(asset)
     content = asset.get("content", "")
     return content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
 
@@ -116,6 +120,8 @@ def deterministic_quality(request: dict, output: dict, inputs: list[dict], *, sc
                         True,
                     )
 
+            texts = {}
+
             def valid_citation(citation):
                 if not isinstance(citation, dict):
                     return False
@@ -127,23 +133,22 @@ def deterministic_quality(request: dict, output: dict, inputs: list[dict], *, sc
                     return citation in output.get("derived_evidence", [])
                 source = assets.get(citation.get("source_id"))
                 quote = citation.get("quote")
-                if (
-                    not source
-                    or not isinstance(quote, str)
-                    or not quote.strip()
-                    or quote not in text_of(source)
-                ):
+                if not source or not isinstance(quote, str) or not quote.strip():
                     return False
+                source_id = citation["source_id"]
+                if source_id not in texts:
+                    texts[source_id] = text_of(source)
+                original = texts[source_id]
                 if output.get("method") == "tool_agent":
                     start, end = citation.get("start"), citation.get("end")
                     return (
                         type(start) is int
                         and type(end) is int
-                        and 0 <= start < end <= len(text_of(source))
-                        and text_of(source)[start:end] == quote
+                        and 0 <= start < end <= len(original)
+                        and original[start:end] == quote
                         and citation.get("source_version") == source["source_version"]
                     )
-                return True
+                return quote in original
 
             valid = isinstance(citations, list) and (
                 not citations if data_free else bool(citations) and all(valid_citation(c) for c in citations)

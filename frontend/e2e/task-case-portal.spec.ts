@@ -1,4 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 
 // Contract fixtures exercise browser behavior; they are not execution or model evidence.
 const stamp = "2026-11-12T12:00:00Z";
@@ -553,6 +555,164 @@ async function install(
   }
   return { posted, calls, deliverUpstream };
 }
+
+test("选择项目文件夹，核对清单并且只提交选中的公开源码", async ({
+  page,
+}, info) => {
+  const contract = await install(page);
+  const folder = info.outputPath("example");
+  for (const dir of ["src", "example", "node_modules"]) {
+    await mkdir(join(folder, dir), { recursive: true });
+    await writeFile(
+      join(folder, dir, "entry.ts"),
+      "export const example = '公开资料📦'",
+    );
+  }
+  await writeFile(join(folder, ".env"), "do-not-upload");
+  let uploaded = "";
+  await page.route(
+    "**/api/v2/task-cases/case-synthetic/materials",
+    async (route) => {
+      uploaded = route.request().postDataBuffer()?.toString("utf-8") || "";
+      await route.fulfill({ json: initial() });
+    },
+  );
+  await page.goto("/");
+  await page.getByLabel("任务目标", { exact: true }).fill("分析项目的入口");
+  await page.getByLabel("选择项目文件夹").setInputFiles(folder);
+  await expect(page.getByText(/example · 2 个文件/)).toBeVisible();
+  await page.getByText("核对文件清单").click();
+  const confirmation = page.getByLabel(/我确认所选文件/);
+  await confirmation.check();
+  await page.getByLabel("移除 example/entry.ts").click();
+  await expect(confirmation).not.toBeChecked();
+  await expect(page.getByText(/example · 1 个文件/)).toBeVisible();
+  expect(contract.posted).toHaveLength(0);
+  await confirmation.check();
+  await page.getByRole("button", { name: "创建任务", exact: true }).click();
+  await expect.poll(() => uploaded).toContain("example.project.txt");
+  expect(uploaded).toContain("src/entry.ts");
+  expect(uploaded).not.toMatch(
+    /node_modules|example\/entry.ts|\.env|do-not-upload/,
+  );
+  expect(contract.posted[0].data.public_egress_authorized).toBe(false);
+});
+
+test("独立交付的成果分别展示，流程保留所有交付位置和使用的上游内容", async ({
+  page,
+}) => {
+  await install(page, { existingStatus: "succeeded" });
+  const deliveries = [
+    {
+      name: "技术说明",
+      node: "spec",
+      output: "architecture",
+      artifact_id: "one",
+      answer: "系统按模块划分。",
+      missing: [],
+      citations: [
+        {
+          source: "应用.project.txt",
+          location: "app/index.ts · 第 4 行",
+          excerpt: "示例模块",
+        },
+      ],
+    },
+    {
+      name: "操作手册",
+      node: "guide",
+      output: "instructions",
+      artifact_id: "two",
+      answer: "打开首页。",
+      missing: [],
+    },
+  ];
+  const sample = initial({
+    status: "succeeded",
+    task_id: "prior-run",
+    can_add_materials: false,
+    requirements: [],
+    missing: [],
+    result: { answer: "兼容视图", deliveries, citations: [], artifacts: [] },
+    plans: [
+      {
+        id: "task-plan",
+        version: 1,
+        status: "frozen",
+        deliveries,
+        steps: [
+          {
+            id: "spec",
+            label: "说明结构",
+            depends_on: [],
+            outputs: { architecture: "模块职责" },
+          },
+          {
+            id: "guide",
+            label: "编写手册",
+            depends_on: ["spec"],
+            inputs: [
+              {
+                kind: "NODE",
+                source: "spec",
+                name: "说明",
+                output: "architecture",
+              },
+            ],
+            outputs: { instructions: "操作步骤" },
+          },
+        ],
+      },
+    ],
+  });
+  await page.route("**/api/v2/task-cases/case-synthetic", (route) =>
+    route.fulfill({ json: sample }),
+  );
+  await page.goto("/?project=project-synthetic&task_case=case-synthetic");
+  const articles = page.locator(".taskcase-delivery-result");
+  await expect(articles).toHaveCount(2);
+  await expect(articles.first()).toContainText("系统按模块划分。");
+  await expect(articles.last()).toContainText("打开首页。");
+  await articles.first().getByText("查看原文证据", { exact: false }).click();
+  await expect(
+    articles.first().getByText("app/index.ts · 第 4 行"),
+  ).toBeVisible();
+  await expect(articles.last().getByText("示例模块")).toHaveCount(0);
+  await expect(page.getByText("兼容视图")).toHaveCount(0);
+  await expect(page.locator(".taskcase-delivery")).toHaveCount(2);
+  await expect(page.getByText("从「说明结构」读取模块职责")).toHaveCount(1);
+});
+
+test("部分交付指出未交付成果，单个成果的待补资料只显示一次", async ({
+  page,
+}) => {
+  await install(page, { existingStatus: "partial" });
+  const sample = initial({
+    status: "partial",
+    task_id: "prior-run",
+    can_add_materials: true,
+    result: {
+      answer: "保留的一项",
+      deliveries: [
+        {
+          name: "技术说明",
+          artifact_id: "one",
+          answer: "已确认模块结构。",
+          missing: ["补充版本范围"],
+        },
+      ],
+      missing: ["未交付「操作手册」", "补充版本范围"],
+    },
+  });
+  await page.route("**/api/v2/task-cases/case-synthetic", (route) =>
+    route.fulfill({ json: sample }),
+  );
+  await page.goto("/?project=project-synthetic&task_case=case-synthetic");
+  const result = page.locator(".taskcase-result");
+  await expect(result.getByText("未交付「操作手册」")).toBeVisible();
+  await expect(result.getByText(/补充版本范围/)).toHaveCount(1);
+  await expect(result.locator(".taskcase-delivery-result")).toHaveCount(1);
+});
 
 test("任务从创建、上游接入到自动执行，展示真实契约中的结果和定向修订", async ({
   page,

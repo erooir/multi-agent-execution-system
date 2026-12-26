@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse, Response
 from .. import auth
 from . import service as s
 from . import task_cases as cases
-from .asset_originals import UPLOAD_MAX, upload_limit
+from .asset_originals import UPLOAD_MAX, upload_limit, valid_filename
 from .db import repo
 from .task_case_contracts import (
     CandidateEvaluationInput,
@@ -316,10 +316,16 @@ def artifact_download(case_id: str, artifact_id: str, user: dict = signed_in):
     content = artifact["content"]
     if not isinstance(content, str):
         content = json.dumps(content, ensure_ascii=False, indent=2)
+    disposition = f'attachment; filename="artifact-{artifact_id[:12]}.json"'
+    if result["result"].get("deliveries") and artifact.get("delivery_ref"):
+        title = artifact["delivery_ref"]["name"].strip()[:55]
+        number = artifact["delivery_index"] + 1
+        filename = f"{number:02d}-{title if valid_filename(title) else '任务成果'}.json"
+        disposition = "attachment; filename*=utf-8''" + quote(filename, safe="")
     return Response(
         content,
         media_type=artifact["media_type"],
-        headers={"Content-Disposition": f'attachment; filename="artifact-{artifact_id[:12]}.json"'},
+        headers={"Content-Disposition": disposition},
     )
 
 

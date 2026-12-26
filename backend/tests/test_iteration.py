@@ -35,6 +35,7 @@ def test_sdk_logs_never_include_validation_inputs():
 async def test_composite_rejects_bad_internal_evidence_before_next_member(monkeypatch):
     execution = SimpleNamespace(
         request={"task_type": "text_analysis"},
+        task={"snapshot": {"agents": [{"id": "first", "version": 1}, {"id": "second", "version": 1}]}},
         inputs=[{"id": "fixture-source", "content": "真实合成资料", "source_version": "1"}],
     )
     agent = {
@@ -56,7 +57,6 @@ async def test_composite_rejects_bad_internal_evidence_before_next_member(monkey
             },
         }
 
-    monkeypatch.setattr(runtime, "_agent", lambda execution, agent_id, version: {"id": agent_id})
     monkeypatch.setattr(runtime, "_run_atomic", bad_output)
     with pytest.raises(runtime.TaskFailure) as error:
         await runtime._run_node(execution, {"id": "root", "label": "fixture"}, agent, [], 0)

@@ -55,23 +55,46 @@ class InlineSubmissionInput(Contract):
     idempotency_key: str = Field(min_length=1, max_length=140)
 
 
+DEFAULT_PLAN_NODES = 16
+MAX_PLAN_NODES = 32
+MAX_AUTONOMOUS_REQUESTS = 256
+
+
+class InputBinding(Contract):
+    name: str
+    kind: Literal["PUBLIC", "NODE"]
+    source: str
+    output: str
+
+
+class Delivery(Contract):
+    name: str
+    node: str
+    output: str
+
+
 class PlanningStep(Contract):
     id: str | None = Field(default=None, pattern=r"^[a-zA-Z][a-zA-Z0-9_-]{0,39}$")
-    depends_on: list[str] | None = Field(default=None, max_length=20)
-    input_description: str = Field(default="", max_length=500)
-    output_description: str = Field(default="", max_length=500)
+    depends_on: list[str] | None = Field(default=None, max_length=MAX_PLAN_NODES - 1)
+    inputs: list[InputBinding] = Field(default_factory=list)
+    outputs: dict[str, str] = Field(default_factory=dict)
+    input_description: str = ""
+    output_description: str = ""
     label: str = Field(min_length=1, max_length=100)
     instructions: str = Field(min_length=1, max_length=3000)
-    tool_ids: list[str] = Field(default_factory=list, max_length=16)
-    skill_ids: list[str] = Field(default_factory=list, max_length=5)
+    tool_ids: list[str] = Field(default_factory=list, max_length=48)
+    skill_ids: list[str] = Field(default_factory=list, max_length=12)
     success_criteria: list[str] = Field(min_length=1, max_length=8)
     reuse_agent_id: str | None = Field(default=None, max_length=100)
 
 
 class ExecutionPlan(Contract):
     rationale: str = Field(min_length=1, max_length=2000)
-    steps: list[PlanningStep] = Field(min_length=1, max_length=16)
+    steps: list[PlanningStep] = Field(min_length=1, max_length=MAX_PLAN_NODES)
+    # Legacy snapshots and template consumers only have the scalar. Computed
+    # graphs are always checked for explicit deliveries before this projection.
     delivery_node: str | None = None
+    deliveries: list[Delivery] = Field(default_factory=list)
     missing_data: list[str] = Field(default_factory=list, max_length=10)
 
 

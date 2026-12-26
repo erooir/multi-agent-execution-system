@@ -20,7 +20,7 @@ from backend.tests.test_v2_platform import ADMIN
 db = fixtures.db
 
 
-def gateway(monkeypatch, tool_ids=None, rejected_goals=()):
+def gateway(monkeypatch, tool_ids=None, rejected_goals=(), published_id=None):
 
     async def complete(prompt, *, purpose, **kwargs):
         execution = runtime.context()
@@ -50,11 +50,20 @@ def gateway(monkeypatch, tool_ids=None, rejected_goals=()):
                     issues=["测试替身明确拒绝初次答案的完整性"],
                     suggested_changes=["补全建议"],
                 )
+        response = planning.reply(prompt, data)
+        if published_id and response.get("tool") == "compute_plan":
+            args = response["arguments"]
+            args["design"]["steps"].insert(
+                0, {"label": "准备", "instructions": "确认本次工作范围", "success_criteria": ["范围明确"]}
+            )
+            args["code"] = args["code"].replace(
+                "'model.reason'", f"('agent.{published_id}' if index == 0 else 'model.reason')"
+            )
         charge = runtime.model_gateway.ledger.reserve(
             0.01, "test-double-review", execution.task["id"], task_limit=execution.request["max_cost_cny"]
         )
         runtime.model_gateway.ledger.settle(charge, {"prompt_tokens": 100, "completion_tokens": 100})
-        return {"text": json.dumps(planning.reply(prompt, data)), "model": "test-model", "request_id": charge}
+        return {"text": json.dumps(response), "model": "test-model", "request_id": charge}
 
     async def run_agent(agent, prompt, bindings, **kwargs):
         execution = runtime.context()
@@ -247,13 +256,8 @@ async def test_changed_frozen_candidate_or_baseline_cannot_be_rebound_for_evalua
     assert db.list("agents", p["id"]) == previous_agents
     assert not db.list("evaluations", p["id"])
     with pytest.raises(service.DomainError) as error, db.transaction() as tx:
-        agent_candidates._install_evaluation_flow(
-            tx,
-            cases[1],
-            db.get("tasks", cases[1]["task_id"]),
-            "changed-fixture",
-            "candidate",
-            saved["specs"],
+        agent_candidates._evaluation_snapshot(
+            tx, db.get("tasks", cases[1]["task_id"]), saved, "changed-fixture", "candidate"
         )
     assert error.value.code == "candidate_binding_changed"
     assert db.get("agent_candidates", candidate["id"])["specs"] == saved["specs"]

@@ -875,12 +875,12 @@ async def test_invalid_plan_is_audited_and_only_gets_bounded_corrections(db, mon
     monkeypatch.setattr(runtime.model_gateway, "complete", complete)
     monkeypatch.setattr(runtime.model_gateway, "run_agent", run_agent)
     run = await drain(db, "plan-correction")
-    assert calls.count("task_case_plan_correction") == (1 if corrected else 3)
+    assert calls.count("task_case_plan_correction") == (1 if corrected else 2)
     assert run["status"] == ("succeeded" if corrected else "failed"), run.get("result")
     assert ("execution" in calls) is corrected
     detail = task_cases.get(case["id"], REQUESTER, db)
     rejected = [plan for plan in detail["plans"] if plan["status"] == "rejected"]
-    assert len(rejected) == (1 if corrected else 4)
+    assert len(rejected) == (1 if corrected else 3)
     for rejected_plan in rejected:
         assert rejected_plan["validation_errors"] == [{"step": 1, "code": "unknown_tool", "id": "made.up"}]
         assert "made.up" in rejected_plan["raw_response"] and rejected_plan["checksum"]
@@ -891,7 +891,8 @@ async def test_invalid_plan_is_audited_and_only_gets_bounded_corrections(db, mon
         assert final_plan["computation"]["activity"][0]["issues"] == ["unknown_tool"]
     else:
         history = detail["runs"][-1]["planning"]
-        assert history["runs"] == 4 and history["activity"][-1]["issues"] == ["unknown_tool"]
+        assert history["runs"] == 3 and history["activity"][-1]["issues"] == ["unknown_tool"]
+        assert history["stop_reason"] == "no_progress" and run["reason_code"] == "planning_no_progress"
         assert "unfinished_planning" not in service.safe_task(run)
     assert "planning_checkpoint" not in run and "payload.json" not in json.dumps(detail)
 
@@ -1489,6 +1490,34 @@ def test_scenario_goals_can_be_reused_without_claiming_originals(db, monkeypatch
     assert row["can_add_materials"] and not row["input_refs"]
     with pytest.raises(service.DomainError, match="配套"):
         create(db, p, idempotency_key="ready", scenario_id="T01", goal=case["goal"])
+
+
+def test_project_material_is_frozen_once_and_rejects_invalid_paths(tmp_path, db, monkeypatch):
+    from backend.app.platform.asset_originals import PROJECT_HEADER, project_index
+    from backend.app.platform.quality import text_of
+
+    p = setup(db, monkeypatch)
+    monkeypatch.setattr(service, "ASSET_DIR", tmp_path / "platform-assets")
+    task = create(db, p)
+
+    def submit(text):
+        return task_cases.attach_materials(
+            task["id"], [("应用.project.txt", text.encode())], [], None, "folder", REQUESTER, db
+        )
+
+    for path in ("C:/private", "../keys.py", "a/.env", "/etc/test", "foo\\bar", "test/../x.ts"):
+        with pytest.raises(service.DomainError) as exc:
+            submit(PROJECT_HEADER + json.dumps([path, 1]) + "\na\n")
+        assert exc.value.code == "invalid_project"
+    text = PROJECT_HEADER + '["api/index.ts",5]\n甲📦\r\nx\n["前端/index.ts",1]\n乙\n'
+    item = submit(text)
+    assert submit(text)["input_refs"] == item["input_refs"] and len(item["input_refs"]) == 1
+    record = db.get("data_assets", item["input_refs"][0])
+    assert record.get("content") is None and record["content_ref"]
+    profile = task_cases.profile_asset(record)
+    assert profile["project_directory"] and profile["file_count"] == 2 and profile["file_types"] == ["ts"]
+    start, end = project_index(text)["api/index.ts"]
+    assert text_of(record)[start:end] == "甲📦\r\nx"
 
 
 def test_sidebar_rechecks_changes_without_reopening_unchanged_uploads(tmp_path, db, monkeypatch):

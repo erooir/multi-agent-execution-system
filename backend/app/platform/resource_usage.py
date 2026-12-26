@@ -6,7 +6,7 @@ from contextlib import closing
 
 from .. import model_routing
 from .. import resource_limits as limits
-from ..config import MAX_OUTPUT_TOKENS, MODEL_ID
+from ..config import MAX_OUTPUT_TOKENS, MAX_REASONING_TOKENS, MODEL_ID
 from ..model_gateway import model_gateway
 from . import service
 from .db import TERMINAL
@@ -37,6 +37,7 @@ def project_resource_usage(project_id, user, repository):
             "model_slots": limits.model_slots(),
             "context_tokens": limits.context_window(),
             "output_tokens": upstream.max_output_tokens if upstream else MAX_OUTPUT_TOKENS,
+            "reasoning_output_tokens": upstream.max_output_tokens if upstream else MAX_REASONING_TOKENS,
             "model": upstream.model if upstream else MODEL_ID,
             "provider": "intranet" if upstream else "deepseek",
         },

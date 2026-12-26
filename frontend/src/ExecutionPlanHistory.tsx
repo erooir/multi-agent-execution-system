@@ -6,6 +6,8 @@ type Step = {
   label?: string;
   name?: string;
   depends_on?: string[];
+  inputs?: { kind: string; source: string; name: string; output: string }[];
+  outputs?: Record<string, string>;
   success_criteria?: string[] | string;
   tool_ids?: string[];
   skill_ids?: string[];
@@ -23,6 +25,10 @@ const validationLabels: Record<string, string> = {
   reuse_binding_mismatch: "选定的智能体没有相应的工具或技能",
   repair_no_change: "未针对审核问题调整原流程",
   invalid_plan_contract: "有步骤缺少必要说明，或说明过长",
+  DUPLICATE_DELIVERY_OUTPUT: "两份成果指向了同一个输出，请分别指定",
+  UNAVAILABLE_CAPABILITY: "所选智能体或工具当前不适用于这项任务",
+  external_grant_required: "外部工具需要交给已有相应权限的智能体使用",
+  downstream_delivery: "此接口需要一份完整的结构化交付结果",
   construction_rejected: "模型没有生成完整、可读取的流程",
   DEPENDENCIES_SHAPE: "没有列清楚这一步要等哪些步骤完成",
   DEPENDENCY_REFERENCE: "这一步引用了不存在的前置步骤",
@@ -39,7 +45,8 @@ const validationLabels: Record<string, string> = {
   NODES_REQUIRED: "流程中没有可执行的步骤",
   UNKNOWN_CAPABILITY: "步骤需要的能力不在可用目录内",
   AGENT_SELECTION_MISMATCH: "选定的智能体与可用能力不符",
-  incomplete_delivery: "部分步骤的结果没有汇入最终交付",
+  incomplete_delivery: "有分支没有用于任何交付成果",
+  skill_limit_exceeded: "这一步选择的技能过多",
   plan_request_limit: "剩余的模型调用次数不足以执行全部步骤和审核",
 };
 
@@ -82,9 +89,21 @@ function PlanSteps({
   const roots = steps.filter((step) => !step.depends_on?.length);
   const graphNodes: { id: string; outputs: Record<string, string> }[] =
     plan.graph?.nodes || [];
-  const outputs = new Map(
-    graphNodes.map((n) => [n.id, Object.values(n.outputs || {}).join("、")]),
+  const ports = new Map(
+    [...steps, ...graphNodes].map((n) => [n.id, n.outputs]),
   );
+  const outputs = new Map(
+    [...ports].map(([id, values]) => [
+      id,
+      Object.values(values || {}).join("、"),
+    ]),
+  );
+  const deliveries = new Map<string, string[]>();
+  for (const d of plan.deliveries || []) {
+    deliveries.set(d.node, [...(deliveries.get(d.node) || []), d.name]);
+  }
+  if (!deliveries.size && plan.delivery_node)
+    deliveries.set(plan.delivery_node, []);
   return (
     <>
       {executable ? (
@@ -102,7 +121,7 @@ function PlanSteps({
                 step.goal ||
                 textValue(step.success_criteria),
               role: step.agent_name || step.role,
-              delivery: step.id === plan.delivery_node,
+              delivery: deliveries.has(step.id),
             }))}
           />
         </>
@@ -113,8 +132,11 @@ function PlanSteps({
         {steps.map((step, i) => (
           <li key={step.id || i}>
             <strong>{title(step)}</strong>
-            {step.id && step.id === plan.delivery_node && (
+            {deliveries.has(step.id) && (
               <span className="taskcase-delivery">最终交付</span>
+            )}
+            {!!deliveries.get(step.id)?.length && (
+              <p>交付　{deliveries.get(step.id)!.join("、")}</p>
             )}
             {!!step.depends_on?.length && (
               <p>
@@ -125,6 +147,14 @@ function PlanSteps({
                 完成后开始。
               </p>
             )}
+            {step.inputs
+              ?.filter((b) => b.kind === "NODE")
+              .map((b) => (
+                <p key={b.name}>
+                  从「{labels.get(b.source) || b.source}」读取
+                  {ports.get(b.source)?.[b.output] || b.name}
+                </p>
+              ))}
             {outputs.get(step.id) && <p>产出　{outputs.get(step.id)}</p>}
             {step.success_criteria && (
               <p>检查　{textValue(step.success_criteria)}</p>
@@ -162,6 +192,9 @@ const actionNames: Record<string, string> = {
   inspect_source: "查看资料内容",
   inspect_table: "读取表格",
   search_sources: "检索资料",
+  list_project: "查看项目目录",
+  read_project_file: "阅读项目文件",
+  search_project: "搜索项目代码和文档",
   query_capabilities: "查找可用能力",
   inspect_capability: "了解所选能力",
   read_history: "回看之前的规划记录",
@@ -186,6 +219,7 @@ const outcomeNames: Record<string, string> = {
 
 type PlanningStep = {
   tool: string;
+  file_read?: { path: string; line: number; characters: number };
   run?: number;
   status?: string;
   issues?: string[];
@@ -204,6 +238,9 @@ function PlanningActivity({ record }: { record: Record<string, any> }) {
   const counts = [
     record.source_reads > 0 && `读取资料 ${record.source_reads} 次`,
     record.advice_received > 0 && `获得助手建议 ${record.advice_received} 次`,
+    record.expanded && "已根据进展增加规划次数和时间",
+    record.stop_reason === "no_progress" &&
+      "连续三次没有新进展，已停止重复尝试",
   ].filter(Boolean);
   return (
     <>
@@ -234,6 +271,8 @@ function PlanningActivity({ record }: { record: Record<string, any> }) {
               return (
                 <li key={index}>
                   {title}
+                  {step.file_read &&
+                    ` · ${step.file_read.path}，从第 ${step.file_read.line} 行读取 ${step.file_read.characters} 个字符`}
                   {outcome && ` · ${outcome}`}
                 </li>
               );

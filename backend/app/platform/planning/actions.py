@@ -102,6 +102,7 @@ class PublicSources:
     def __init__(self, sources, inputs):
         self.sources = sources
         self.inputs = {a["id"]: a for a in inputs if a["id"] in sources}
+        self.projects = {k for k in self.inputs if sources[k].get("profile", {}).get("project_directory")}
         for key, asset in self.inputs.items():
             if asset.get("classification") != "public" or asset["checksum"] != sources[key]["sha256"]:
                 raise PermissionError("Unverified planning source")
@@ -185,6 +186,94 @@ class PublicSources:
                 "Source parsing unavailable; use structure and leave processing to execution"
             ) from exc
         return text, tables, "authorized document"
+
+    def _project(self, source):
+        from ..asset_originals import project_index
+
+        if source not in self.projects:
+            raise ToolError("Select a project_directory from public_sources.")
+        text, _, _ = self._load(source)
+        return (
+            text,
+            project_index(text),
+            {"kind": "source_observation", "source": source, "sha256": self.sources[source]["sha256"]},
+        )
+
+    def list_project(self, source, directory="", start=0, limit=80):
+        _, index, record = self._project(source)
+        prefix = directory.rstrip("/") + "/" if directory else ""
+        found = {}
+        for path, (offset, end) in index.items():
+            if not path.startswith(prefix):
+                continue
+            first, sep, _ = path[len(prefix) :].partition("/")
+            if sep:
+                found[prefix + first + "/"] = {"type": "directory"}
+            else:
+                found[path] = {"type": "file", "source_start": offset, "characters": end - offset}
+        if not found:
+            raise ToolError("Unknown directory. Use a listed relative path.")
+        paths = sorted(found)[start : start + limit]
+        return {
+            **record,
+            "directory": directory,
+            "start": start,
+            "total": len(found),
+            "entries": [{"path": k, **found[k]} for k in paths],
+            "next_start": start + limit if start + limit < len(found) else None,
+        }
+
+    def read_project_file(self, source, path, start=0, max_chars=6000):
+        text, index, record = self._project(source)
+        # A name is a key into this exact frozen source. Never resolve it as a host path.
+        if path not in index:
+            raise ToolError("Unknown file. Use a listed relative path.")
+        offset, end = index[path]
+        if offset + start > end:
+            raise ToolError("Start is past the end of the selected file.")
+        stop = min(offset + start + max_chars, end)
+        return {
+            **record,
+            "path": path,
+            "start": start,
+            "source_start": offset + start,
+            "line": text.count("\n", offset, offset + start) + 1,
+            "text": text[offset + start : stop],
+            "total_chars": end - offset,
+            "next_start": stop - offset if stop < end else None,
+        }
+
+    def search_project(self, source, query, directory="", limit=12):
+        from ...casework.control import pulse
+
+        if not query.strip():
+            raise ToolError("A literal query is required.")
+        text, index, record = self._project(source)
+        prefix = directory.rstrip("/") + "/" if directory else ""
+        hits = []
+        for path, (offset, end) in index.items():
+            pulse()
+            if not path.startswith(prefix):
+                continue
+            at = text.find(query, offset, end)
+            if at == -1 and query not in path:
+                continue
+            if len(hits) == limit:
+                return {**record, "query": query, "directory": directory, "matches": hits, "truncated": True}
+            if at == -1:
+                hits.append({"path": path, "source_start": offset, "matched": "file name"})
+            else:
+                start = max(offset, at - 120)
+                hits.append(
+                    {
+                        "path": path,
+                        "line": text.count("\n", offset, at) + 1,
+                        "start": start - offset,
+                        "source_start": start,
+                        "text": text[start : min(at + 300, end)],
+                    }
+                )
+        return {**record, "query": query, "directory": directory, "matches": hits, "truncated": False}
 
     def inspect_table(self, source, table, start=0, limit=20):
         _, tables, _ = self._load(source)
@@ -405,7 +494,16 @@ def build_registry(session):
                     "question": string,
                     "refs": strings,
                     "context": string,
-                    "allowance": {"type": "integer", "minimum": 1, "maximum": 8},
+                    "allowance": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 8,
+                        "description": "At most two calls will be granted.",
+                    },
+                    "effort": {
+                        "enum": ["low", "high"],
+                        "description": "Use high for complex dependencies or conflicting choices.",
+                    },
                 },
                 ["question"],
             ),
@@ -421,6 +519,48 @@ def build_registry(session):
         ),
     ]
 
+    if session.sources.projects:
+        for name, description, params, required in (
+            (
+                "list_project",
+                "List a project folder. Omit directory for its root.",
+                {
+                    "directory": string,
+                    "start": number,
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 100},
+                },
+                [],
+            ),
+            (
+                "read_project_file",
+                "Read a listed relative file. start is a character offset within it. source_start is the absolute offset for execution tools.",
+                {
+                    "path": string,
+                    "start": number,
+                    "max_chars": {"type": "integer", "minimum": 1, "maximum": 24000},
+                },
+                ["path"],
+            ),
+            (
+                "search_project",
+                "Find a literal name or first text occurrence per file under a relative folder.",
+                {
+                    "query": string,
+                    "directory": string,
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+                },
+                ["query"],
+            ),
+        ):
+            specs.append(
+                ToolSpec(
+                    name,
+                    description,
+                    object_schema({"source": string, **params}, ["source", *required]),
+                    "planning_read",
+                    getattr(session.sources, name),
+                )
+            )
     if session.progressive:
         specs.append(
             ToolSpec(

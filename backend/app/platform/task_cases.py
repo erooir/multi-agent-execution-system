@@ -24,7 +24,7 @@ from pypdf.errors import PdfReadError
 from ..casework import editions, intake_plan
 from . import edition_intake
 from . import service as s
-from .asset_originals import file_fields
+from .asset_originals import PROJECT_HEADER, file_fields, project_index
 from .contracts import AgentInput
 from .db import TERMINAL
 from .task_case_contracts import DataSubmissionInput, TaskCaseInput
@@ -206,6 +206,17 @@ def profile_asset(asset):
             return result
         if value is None:
             value = _read_content(asset)
+        if media == "text/plain" and isinstance(value, str) and value.startswith(PROJECT_HEADER):
+            files = project_index(value)
+            result.update(
+                readable=True,
+                nonempty=True,
+                project_directory=True,
+                file_count=len(files),
+                file_types=sorted({Path(p).suffix.lower().lstrip(".") for p in files if Path(p).suffix})[:60],
+                validation=f"项目目录，含 {len(files)} 个可按相对路径读取的文本文件",
+            )
+            return result
         if media == "text/csv":
             reader = csv.DictReader(io.StringIO(value))
             fields = reader.fieldnames or []
@@ -481,26 +492,9 @@ def submit(case_id, body, user, repository, *, replace_sources=False):
 
 
 def _save_scoped_agent(tx, row, suffix, step, available):
-    if step.get("reuse_agent_id"):
-        reuse = tx.get("agents", step["reuse_agent_id"])
-        if (
-            not reuse
-            or not s.library.available(reuse, row["project_id"])
-            or reuse.get("scope") != "reusable"
-            or reuse.get("status") != "published"
-            or reuse.get("candidate_status") != "promoted"
-        ):
-            s.fail("agent_reuse_denied", "选中的智能体还没有通过复用评测", 403)
-        version = tx.get("agent_versions", f"{reuse['id']}:{reuse['current_version']}")
-        validate_frozen(version, tx)
-        if set(step["tool_ids"]) != {t["tool_id"] for t in version.get("tool_refs", [])}:
-            s.fail("agent_reuse_contract", "复用智能体的工具集合与规划不一致", 422)
-        if set(step["skill_ids"]) != {t["skill_id"] for t in version.get("skill_refs", [])}:
-            s.fail("agent_reuse_contract", "复用智能体的技能集合与规划不一致", 422)
-        return reuse
     aid = f"tc-{row['id']}-data{row['revision']}-{suffix}"
     tools = {t["id"]: t for t in available["tools"] if not t.get("external")}
-    skills = {k["id"]: k for k in available["skills"] if not k.get("external")}
+    skills = {k["id"]: k for k in available["skills"]}
     if set(step["tool_ids"]) - tools.keys() or set(step["skill_ids"]) - skills.keys():
         s.fail("plan_capability_unavailable", "规划请求了未授权或不存在的工具技能", 422)
     refs = [{"tool_id": key, "version": tools[key]["version"]} for key in step["tool_ids"]]
@@ -639,7 +633,7 @@ def start(case_id, user, repository, *, retry_of=None):
             "mode": row["mode"],
             "max_cost_cny": remaining,
             "max_revisions": 2,
-            "deadline_seconds": 1800,
+            "deadline_seconds": 1800 if code or row.get("downstream") else 3600,
             "allow_partial": not bool(edition_code),
             "service_class": row.get("downstream", {}).get("service_class", "interactive"),
             "idempotency_key": f"taskcase:{case_id}:{row['revision']}",
@@ -1103,7 +1097,33 @@ def _generated_files(tx, row, task, content, sandbox_runs):
     return published
 
 
-def result_citations(row, task, sources, content):
+def _citation_location(asset, citation, page, projects):
+    if page:
+        return f"第 {page} 页"
+    start, end = citation.get("start"), citation.get("end")
+    if type(start) is not int or type(end) is not int:
+        return "可核验的工具计算或解析结果"
+    if projects is not None and asset["name"].endswith(".project.txt"):
+        from .runtime import TaskFailure, _read_content
+
+        key = asset["id"]
+        if key not in projects:
+            try:
+                text = _read_content(asset)
+                projects[key] = (text, project_index(text)) if isinstance(text, str) else ("", {})
+            except (TaskFailure, ValueError, RecursionError):
+                projects[key] = ("", {})
+        text, files = projects[key]
+        for path, (begin, stop) in files.items():
+            if begin <= start < end <= stop:
+                first = 1 + text.count("\n", begin, start)
+                last = first + text.count("\n", start, end - 1)
+                lines = str(first) if first == last else f"{first}–{last}"
+                return f"{path} · 第 {lines} 行"
+    return f"字符 {start}–{end}"
+
+
+def result_citations(row, task, sources, content, *, projects=None):
     """Map a task's citations to the frozen assets after checking source access."""
     citations = []
     for citation in content.get("citations", []):
@@ -1119,13 +1139,7 @@ def result_citations(row, task, sources, content):
                 "source": asset["name"],
                 "source_url": base_url + (f"#page={page}" if type(page) is int and page > 0 else ""),
                 "page": page if type(page) is int and page > 0 else None,
-                "location": f"第 {page} 页"
-                if page
-                else (
-                    f"字符 {citation['start']}–{citation['end']}"
-                    if "start" in citation
-                    else "可核验的工具计算或解析结果"
-                ),
+                "location": _citation_location(asset, citation, page, projects),
                 "excerpt": str(citation.get("quote", "由工具执行记录及校验和定位此结果"))[:450],
                 "quote_truncated": len(str(citation.get("quote", ""))) > 450,
                 "tool_call_id": citation.get("tool_call_id"),
@@ -1179,15 +1193,9 @@ def view(tx, row, user, *, summary=False):
                 for k in ("attempts", "status", "checked_at", "next_at", "bound_asset_count")
                 if k in out["intake"]
             }
-    out["candidate_eligible"] = bool(
-        not withheld
-        and task
-        and not task.get("task_case_phase")
-        and task["request"]["task_type"] == "autonomous_analysis"
-        and task["status"] == "succeeded"
-    )
-    from .agent_candidates import evaluation_sample_eligible
+    from .agent_candidates import candidate_eligible, evaluation_sample_eligible
 
+    out["candidate_eligible"] = not withheld and candidate_eligible(task)
     out["evaluation_eligible"] = not withheld and evaluation_sample_eligible(task, tx)
     if summary:
         return out
@@ -1249,12 +1257,37 @@ def view(tx, row, user, *, summary=False):
             if artifacts:
                 sources = {a["id"]: a for a in task["snapshot"]["inputs"]}
                 if task["request"]["task_type"] == "autonomous_analysis":
-                    content = artifacts[-1].get("content") or {}
+                    artifacts.sort(key=lambda a: a.get("delivery_index", 0))
+                    projects = {}
+                    results = [
+                        {
+                            **a.get("delivery_ref", {}),
+                            "artifact_id": a["id"],
+                            "answer": a["content"].get("text", ""),
+                            "citations": result_citations(
+                                row, task, sources, a["content"], projects=projects
+                            ),
+                            "missing": a["content"].get("missing_information", []),
+                            "quality_status": a.get("quality_status"),
+                        }
+                        for a in artifacts
+                    ]
+                    planned = task["snapshot"]["workflow"].get("deliveries", [])
+                    multiple = len(planned) > 1 or len(results) > 1
+                    delivered = {item.get("name") for item in results}
+                    missing = [f"未交付「{d['name']}」" for d in planned if d["name"] not in delivered]
+                    missing.extend(gap for item in results for gap in item["missing"])
                     out["result"] = {
-                        "answer": content.get("text", ""),
-                        "citations": result_citations(row, task, sources, content),
+                        "answer": "\n\n".join(
+                            f"{item['name']}\n{item['answer']}"
+                            if multiple and item.get("name")
+                            else item["answer"]
+                            for item in results
+                        ),
+                        **({"deliveries": results} if multiple else {}),
+                        "citations": [c for item in results for c in item["citations"]],
                         "tables": [],
-                        "missing": content.get("missing_information", []),
+                        "missing": list(dict.fromkeys(missing)),
                         "incomplete": task["status"] != "succeeded",
                     }
                 else:
@@ -1270,12 +1303,24 @@ def view(tx, row, user, *, summary=False):
                         "id": a["id"],
                         "type": a["type"],
                         "media_type": a["media_type"],
+                        **({"name": a["delivery_ref"]["name"]} if a.get("delivery_ref") else {}),
                         "download_url": f"/api/v2/task-cases/{row['id']}/artifacts/{a['id']}/download",
                     }
                     for a in artifacts
                 ]
                 out["result"]["generated_files"] = _generated_files(
-                    tx, row, task, artifacts[-1].get("content") or {}, sandbox_runs
+                    tx,
+                    row,
+                    task,
+                    {
+                        "citations": [
+                            c
+                            for a in artifacts
+                            if isinstance(a.get("content"), dict)
+                            for c in a["content"].get("citations", [])
+                        ]
+                    },
+                    sandbox_runs,
                 )
                 out["result"]["status"] = task["status"]
                 out["result"]["products"] = next(

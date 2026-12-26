@@ -6,7 +6,7 @@ import json
 import time
 from copy import deepcopy
 
-from ...config import MAX_OUTPUT_TOKENS
+from ...config import MAX_REASONING_TOKENS
 from ...model_gateway import ModelOutputTruncated
 from ..service import DomainError, digest
 from .actions import PublicSources, ToolError, build_registry
@@ -14,10 +14,10 @@ from .computation import PLAN_CONTRACT, Computation, _unique_object
 from .disclosure import Disclosure, summary
 from .state import Workspace, planning_record
 
-MAX_COMPUTATIONS = 4
-MAX_REQUESTS = 8
-MAX_TURNS = MAX_REQUESTS
-SESSION_TOKENS = 200_000
+DEFAULT_COMPUTATIONS, MAX_COMPUTATIONS = 4, 6
+DEFAULT_REQUESTS, MAX_REQUESTS = 8, 12
+DEFAULT_SECONDS, MAX_SECONDS = 900, 1800
+SESSION_TOKENS = 400_000
 COMPUTED_SYSTEM_PROMPT = """You design a complete multi-agent execution plan before business execution.
 Choose the work, processing methods, capability assignments, input and output bindings, dependencies, and deliveries.
 Choose when to inspect public materials, query capabilities, consult, and check the draft. None of those actions is mandatory.
@@ -54,8 +54,11 @@ or {"answer": ...} with your advice, alternatives/plan fragment if useful, and u
 
 def request_estimate(system, messages):
     """Conservative UTF-8 size with room for gateway framing and the maximum output."""
-    body = {"messages": [{"role": "system", "content": system}, *messages], "max_tokens": MAX_OUTPUT_TOKENS}
-    return len(json.dumps(body, ensure_ascii=False).encode()) + 4096 + MAX_OUTPUT_TOKENS
+    body = {
+        "messages": [{"role": "system", "content": system}, *messages],
+        "max_tokens": MAX_REASONING_TOKENS,
+    }
+    return len(json.dumps(body, ensure_ascii=False).encode()) + 4096 + MAX_REASONING_TOKENS
 
 
 def parse_action(content):
@@ -96,15 +99,17 @@ class PlanningSession(Computation, Disclosure):
         journal=None,
         save=None,
         checkpoint=None,
-        max_turns=MAX_TURNS,
-        max_requests=MAX_REQUESTS,
-        max_seconds=900,
+        max_turns=MAX_REQUESTS,
+        max_requests=DEFAULT_REQUESTS,
+        max_seconds=DEFAULT_SECONDS,
         max_tokens=SESSION_TOKENS,
         candidate_policy="explicit",
         progressive=True,
-        max_compute_runs=MAX_COMPUTATIONS,
+        max_compute_runs=DEFAULT_COMPUTATIONS,
+        adaptive=False,
     ):
         self.max_compute_runs, self.max_turns = max_compute_runs, max_turns
+        self.adaptive = adaptive
         self.progressive = progressive
         self.max_seconds, self.max_tokens = max_seconds, max_tokens
         self.runtime_id, self.adapter = runtime_id, adapter
@@ -170,12 +175,59 @@ class PlanningSession(Computation, Disclosure):
                 "started_at": time.time(),
                 "pending": None,
                 "workspace": self.workspace._state,
-                "max_requests": max_requests,
+                "max_requests": min(DEFAULT_REQUESTS, max_requests) if adaptive else max_requests,
+                "request_ceiling": max_requests,
             }
         )
         if self.journal["identity"] != self.identity:
             raise ToolError("PLANNING_CONTEXT_CHANGED")
+        if self.journal.get("expanded"):
+            self.max_compute_runs, self.max_seconds = MAX_COMPUTATIONS, MAX_SECONDS
         self._started = time.monotonic() - max(0, time.time() - self.journal["started_at"])
+
+    def _record_progress(self, action, observation):
+        """Repeated identical reads or unchanged computed graphs do not buy more attempts."""
+        computed = observation.get("computation", {}).get("plan_hash")
+        signature = digest(
+            ["graph", computed] if computed else [action, observation.get("error") or observation]
+        )
+        journal = self.journal
+        repeats = journal.get("repeats", 0) + 1 if signature == journal.get("last_action") else 1
+        journal.update(last_action=signature, repeats=repeats)
+        if repeats >= 2:
+            observation["instruction"] = (
+                "No new information. Change inputs or strategy, or submit a checked graph now."
+            )
+            return repeats >= 3
+        if not self.adaptive or journal.get("expanded") or observation.get("error"):
+            return False
+        # Reading a new source, resolving capabilities, or improving a graph
+        # may require a longer session. History/focus changes alone never do.
+        useful = (
+            computed
+            or action.get("tool")
+            in {
+                "inspect_source",
+                "inspect_table",
+                "search_sources",
+                "list_project",
+                "read_project_file",
+                "search_project",
+                "inspect_capability",
+                "query_capabilities",
+            }
+            or observation.get("status") == "ADVICE"
+        )
+        if useful and signature not in journal.setdefault("progress", []):
+            journal["progress"].append(signature)
+            if (
+                self._remaining() <= 2
+                or len(journal.get("compute_runs", {})) >= DEFAULT_COMPUTATIONS
+                or time.monotonic() - self._started >= DEFAULT_SECONDS * 0.75
+            ):
+                journal.update(expanded=True, max_requests=journal["request_ceiling"])
+                self.max_compute_runs, self.max_seconds = MAX_COMPUTATIONS, MAX_SECONDS
+        return False
 
     def _save(self, stage):
         if self._store:
@@ -193,7 +245,14 @@ class PlanningSession(Computation, Disclosure):
 
     async def _call_tool(self, action, *, readonly=False):
         name, args = action["tool"], action["arguments"]
-        if name in ("inspect_source", "inspect_table", "search_sources"):
+        if name in (
+            "inspect_source",
+            "inspect_table",
+            "search_sources",
+            "list_project",
+            "read_project_file",
+            "search_project",
+        ):
             # File parsing must not stall the other active tasks or the worker heartbeat.
             from ...casework.control import guarded
 
@@ -244,7 +303,7 @@ class PlanningSession(Computation, Disclosure):
             "revision": self.workspace.revision,
             "tools": self.registry.descriptions(),
             "remaining_physical_requests": self._remaining(),
-            "main_turns_remaining": self.max_turns - self.journal["turn"],
+            "main_turns_remaining": min(self._remaining(), self.max_turns - self.journal["turn"]),
             "remaining_compute_runs": self.max_compute_runs - len(self.journal.get("compute_runs", {})),
             "public_candidates": self._read_candidates()["candidates"],
             "budget_note": "All calls share one budget. Keep room to finish and submit.",
@@ -262,7 +321,7 @@ class PlanningSession(Computation, Disclosure):
             ]
 
         # Keep the current draft, goal and last tool result when recent history grows.
-        allowance = self._remaining_tokens() - 4096
+        allowance = min(200_000, self._remaining_tokens() - 4096)
         support = payload["planning_support"]
         while request_estimate(self.system, packet()) > allowance:
             if len(history) > 2:
@@ -271,6 +330,11 @@ class PlanningSession(Computation, Disclosure):
                 support["observations"].pop(0)
                 support["truncated"] = True
                 support["omitted"]["observations"] = support["omitted"].get("observations", 0) + 1
+            elif payload.get("inspected_capability_details"):
+                payload["inspected_capability_details"].pop()
+                payload["inspection_notice"] = (
+                    "Older unselected details omitted. Use inspect_capability for the full record."
+                )
             else:
                 break
         if include_budget:
@@ -301,9 +365,10 @@ class PlanningSession(Computation, Disclosure):
         self._checkpoint()
         self.journal["calls"] += 1
         try:
-            reply = await self.complete(
-                messages, system=system, purpose=purpose, max_tokens=MAX_OUTPUT_TOKENS
-            )
+            async with asyncio.timeout(self.max_seconds - (time.monotonic() - self._started)):
+                reply = await self.complete(
+                    messages, system=system, purpose=purpose, max_tokens=MAX_REASONING_TOKENS
+                )
         except ModelOutputTruncated as error:
             reply = {**error.metadata, "text": "", "finish_reason": "length"}
         usage = reply.get("usage") or {}
@@ -313,7 +378,7 @@ class PlanningSession(Computation, Disclosure):
         self._save("answered")
         return slot["reply"]["text"]
 
-    async def _consult(self, question, refs=None, context="", allowance=2):
+    async def _consult(self, question, refs=None, context="", allowance=2, effort="low"):
         pending = self.journal["pending"]
         count = min(allowance, 2, max(0, self._remaining() - 2))
         if not count and "consult" not in pending:
@@ -351,7 +416,8 @@ class PlanningSession(Computation, Disclosure):
                         "calls": saved["index"],
                         "based_on_revision": revision,
                     }
-            raw = await self._ask(saved["pending"], CONSULT_PROMPT, messages, "planning_consultation")
+            purpose = "planning_consultation_complex" if effort == "high" else "planning_consultation"
+            raw = await self._ask(saved["pending"], CONSULT_PROMPT, messages, purpose)
             try:
                 action = parse_action(raw)
                 if set(action) == {"answer"}:
@@ -419,7 +485,11 @@ class PlanningSession(Computation, Disclosure):
             if digest(restored) != saved["execution_hash"]:
                 raise ToolError("COMPUTED_COMMIT_MISMATCH")
             return self._result(saved, self.journal["origin"])
-        while self.journal["turn"] < self.max_turns and (self._remaining() or self.journal["pending"]):
+        while (
+            not self.journal.get("stop_reason")
+            and self.journal["turn"] < self.max_turns
+            and (self._remaining() or self.journal["pending"])
+        ):
             self._checkpoint()
             if time.monotonic() - self._started >= self.max_seconds:
                 raise TimeoutError("PLANNING_LIMIT")
@@ -436,6 +506,7 @@ class PlanningSession(Computation, Disclosure):
                     purpose = "task_case_capability_review"
             raw = await self._ask(pending, self.system, self._messages(), purpose)
             tool = "invalid_action"
+            action = {}
             try:
                 if pending["reply"]["finish_reason"] not in (None, "stop"):
                     raise ToolError("MODEL_FINISH_" + str(pending["reply"]["finish_reason"]))
@@ -461,6 +532,11 @@ class PlanningSession(Computation, Disclosure):
             }
             if "checks" in observation:
                 event["checks"] = observation["checks"]
+            if tool == "read_project_file" and observation.get("kind") == "source_observation":
+                event["file_read"] = {
+                    **{k: observation[k] for k in ("source", "path", "start", "line", "source_start")},
+                    "characters": len(observation["text"]),
+                }
             if any(c["severity"] == "ERROR" for c in event.get("checks", [])) and tool in (
                 "compute_plan",
                 "submit",
@@ -479,6 +555,7 @@ class PlanningSession(Computation, Disclosure):
                     else "explicit"
                 )
                 return self._commit(observation, origin)
+            stalled = self._record_progress(action, observation)
             if raw:
                 self.journal["messages"].append({"role": "assistant", "content": raw})
             self.journal["messages"].append(
@@ -486,7 +563,11 @@ class PlanningSession(Computation, Disclosure):
             )
             self.journal["turn"] += 1
             self.journal["pending"] = None
+            if stalled:
+                self.journal["stop_reason"] = "no_progress"
             self._save("observed")
+            if stalled:
+                break
             if len(
                 self.journal.get("compute_runs", {})
             ) >= self.max_compute_runs and not self.workspace.state.get("candidates"):
@@ -502,7 +583,7 @@ class PlanningSession(Computation, Disclosure):
                 return self._commit(submission, "host_first_on_limit")
         return {
             "status": "INCOMPLETE",
-            "reason": "REQUEST_LIMIT",
+            "reason": self.journal.get("stop_reason", "REQUEST_LIMIT"),
             "events": self.journal["events"],
             "calls": self.journal["calls"],
             "plan": self.workspace.plan,

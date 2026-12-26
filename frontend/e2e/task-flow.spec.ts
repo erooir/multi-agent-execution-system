@@ -14,7 +14,8 @@ test("真实浏览器：上游接入、失败保留、任务完成、双视角�
     .fill(process.env.HANGZHI_SMOKE_PASSWORD || "synthetic-browser-password");
   await page.getByRole("button", { name: "登录", exact: true }).click();
   await expect(page.getByRole("navigation", { name: "主导航" })).toBeVisible();
-  await page.context().storageState({ path: "../.local/browser-auth.json" });
+  if (process.env.HANGZHI_BROWSER_CLOUD_SMOKE === "1")
+    await page.context().storageState({ path: "../.local/browser-auth.json" });
   const created = await page.request.post("/api/v2/projects", {
     data: { name, description: "浏览器自动验收，仅含合成资料" },
   });
@@ -45,7 +46,14 @@ test("真实浏览器：上游接入、失败保留、任务完成、双视角�
     .focus();
   await page.keyboard.press("Enter");
   const dialog = page.getByRole("dialog");
-  await expect(dialog.getByLabel("执行模式")).toHaveValue("cloud");
+  const settings = await page.request.get(
+    "/api/v2/bootstrap?scope=current&include_library=false",
+  );
+  expect(settings.ok()).toBeTruthy();
+  const { system } = await settings.json();
+  await expect(dialog.getByLabel("执行模式")).toHaveValue(
+    system.offline ? "local" : "cloud",
+  );
   await dialog.getByLabel("任务类型").selectOption("structured_transform");
   await dialog.getByLabel("任务名称", { exact: true }).fill(name);
   await dialog

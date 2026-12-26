@@ -6,7 +6,7 @@ from graphlib import CycleError, TopologicalSorter
 from pydantic import ValidationError
 
 from .. import service as s
-from ..task_case_contracts import ExecutionPlan
+from ..task_case_contracts import DEFAULT_PLAN_NODES, MAX_PLAN_NODES, ExecutionPlan
 
 
 def _text(value):
@@ -184,6 +184,7 @@ class PlanAdapter:
             add("CYCLE", "The combined scheduling and data-consumption graph has a cycle")
         deliveries = plan.get("deliveries")
         names = set()
+        locations = set()
         if not isinstance(deliveries, list) or not deliveries:
             add("DELIVERIES_REQUIRED", "Declare final delivery locations")
         else:
@@ -196,6 +197,10 @@ class PlanAdapter:
                 if item["name"] in names:
                     add("DUPLICATE_DELIVERY", "Delivery names must be unique")
                 names.add(item["name"])
+                location = (item["node"], item["output"])
+                if location in locations:
+                    add("DUPLICATE_DELIVERY_OUTPUT", "Two separate deliveries require distinct outputs")
+                locations.add(location)
                 producer = by.get(item["node"])
                 if (
                     not producer
@@ -213,6 +218,12 @@ class PlanAdapter:
         return checks
 
 
+def delivery_fields(deliveries):
+    """The scalar is a compatibility projection only for single-producer graphs."""
+    nodes = {item["node"] for item in deliveries}
+    return {"deliveries": deliveries, **({"delivery_node": next(iter(nodes))} if len(nodes) == 1 else {})}
+
+
 def review_graph(plan):
     steps = plan["steps"]
     if not any(step.get("id") or step.get("depends_on") is not None for step in steps):
@@ -226,8 +237,15 @@ def review_graph(plan):
     if errors:
         return errors
     ids = {step["id"] for step in steps}
-    delivery = plan.get("delivery_node")
-    needed = {delivery} if delivery in ids else set()
+    deliveries = plan.get("deliveries")
+    if deliveries:
+        by_id = {step["id"]: step for step in steps}
+        if any(d["output"] not in by_id.get(d["node"], {}).get("outputs", {}) for d in deliveries):
+            return [{"code": "DELIVERY_REFERENCE", "message": "交付项必须指向实际声明的步骤产出"}]
+        needed = {item["node"] for item in deliveries}
+    else:
+        # Saved workflows and downstream templates use an unpartitioned result.
+        needed = {plan.get("delivery_node")} & ids
     for step in reversed(ordered):
         if step["id"] in needed:
             needed.update(step["depends_on"])
@@ -235,7 +253,7 @@ def review_graph(plan):
         return [
             {
                 "code": "incomplete_delivery",
-                "message": "交付节点必须直接或间接依赖全部处理节点",
+                "message": "每条处理分支都应产生成果，或为其他交付步骤提供输入",
                 "nodes": sorted(ids - needed),
             }
         ]
@@ -293,13 +311,31 @@ def normalize_plan(model_plan, tools, skills, reusable):
                         }
                     )
         step["tool_ids"] = chosen
-        if len(chosen) > 16:
+        if not step.get("reuse_agent_id") and len(chosen) > 16:
             errors.append(
                 {"step": index + 1, "code": "tool_limit_exceeded", "count": len(chosen), "limit": 16}
             )
-        if step.get("reuse_agent_id"):
+        if not step.get("reuse_agent_id"):
+            if len(step["skill_ids"]) > 5:
+                errors.append(
+                    {
+                        "step": index + 1,
+                        "code": "skill_limit_exceeded",
+                        "count": len(step["skill_ids"]),
+                        "limit": 5,
+                    }
+                )
+            if any(tool_map[k].get("external") for k in chosen):
+                errors.append(
+                    {
+                        "step": index + 1,
+                        "code": "external_grant_required",
+                        "message": "外部工具须通过已授权的正式智能体调用",
+                    }
+                )
+        else:
             agent = reusable_map.get(step["reuse_agent_id"])
-            if not agent:
+            if not agent or agent.get("unavailable_reason"):
                 errors.append(
                     {"step": index + 1, "code": "unavailable_reusable_agent", "id": step["reuse_agent_id"]}
                 )
@@ -317,9 +353,10 @@ def normalize_plan(model_plan, tools, skills, reusable):
     return plan, changes, errors + review_graph(plan)
 
 
-def capability_catalog(tools, skills, reusable, *, draft=False):
-    """A capability is an actual assignable skill, tool, or evaluated agent."""
+def capability_catalog(tools, skills, reusable, *, draft=False, single_delivery=False):
+    """Expose published roles, available local tools and document skills without credentials."""
     entries = []
+    local_tools = {key for t in tools if not t.get("external") for key in (t["id"], t["name"])}
     if not draft:
         entries.append(
             {
@@ -328,6 +365,8 @@ def capability_catalog(tools, skills, reusable, *, draft=False):
             }
         )
         for item in tools:
+            if item.get("external"):
+                continue
             entries.append(
                 {
                     "id": item["id"],
@@ -342,14 +381,23 @@ def capability_catalog(tools, skills, reusable, *, draft=False):
                 {
                     "id": "agent." + agent["id"],
                     "agent_id": agent["id"],
-                    "agent_version": agent["current_version"],
+                    "agent_version": agent.get("version") or agent["current_version"],
+                    **({"member_methods": agent["member_methods"]} if agent.get("member_methods") else {}),
                     "name": agent["name"],
-                    "description": agent["name"] + " " + agent.get("instructions", ""),
+                    "description": agent.get("description") or agent["name"],
+                    "instructions": agent.get("instructions", ""),
+                    "available": not agent.get("unavailable_reason"),
+                    "unavailable_reason": agent.get("unavailable_reason"),
+                    "input_types": agent.get("modalities", []),
+                    "specialist": bool(agent.get("edition_case_id")),
+                    **({"limited_method": agent["limited_method"]} if agent.get("limited_method") else {}),
                     "tool_ids": [t["tool_id"] for t in agent.get("tool_refs", [])],
                     "skill_ids": [k["skill_id"] for k in agent.get("skill_refs", [])],
                 }
             )
     for item in skills:
+        if not draft and set(item["required_tools"]) - local_tools:
+            continue
         entries.append(
             {
                 "id": item["id"],
@@ -373,14 +421,22 @@ def capability_catalog(tools, skills, reusable, *, draft=False):
         )
     return {
         "capabilities": entries,
-        "limits": {"max_nodes": 16},
+        "limits": {
+            "preferred_max_nodes": DEFAULT_PLAN_NODES,
+            "max_nodes": DEFAULT_PLAN_NODES if draft else MAX_PLAN_NODES,
+        },
         "execution_contract": {
             "node_id": "ASCII letter first, followed by letters, digits, _ or -, at most 40 characters. input is reserved.",
             "description": "Short Chinese step label, at most 100 characters.",
             "method": "Chinese instructions for the selected agent. Include evidence and acceptance requirements.",
             "assignment": "Choose one capability_id from the catalog. The host binds its agent, tools and skills.",
-            "handoff": "Use inputs of kind NODE with source=node id, output=its declared key. Each alias is unique in the receiving node.",
-            "delivery": "One final node must collect every branch. All deliveries come from this node.",
+            "handoff": "Use NODE for named predecessor outputs. List PUBLIC bindings to limit source tools to those files. Without PUBLIC bindings tools can read the task's authorized sources. Each alias is unique in the receiving node.",
+            "delivery": (
+                "Use one final delivery with one output covering every branch for this API."
+                if draft or single_delivery
+                else "Declare each requested result by name, node and output. Independent branches can deliver directly. "
+                "Add a synthesis step only when the task needs one. Every branch must contribute."
+            ),
             "optional_fields": "plan.rationale (string), plan.missing_data (array of missing facts), node.success_criteria (list of strings).",
         },
     }
@@ -389,10 +445,13 @@ def capability_catalog(tools, skills, reusable, *, draft=False):
 class TaskAdapter(PlanAdapter):
     """Public checks precede publication. The executor still owns evidence and quality review."""
 
-    def __init__(self, tools, skills, reusable, *, draft=False, remaining=None):
+    def __init__(self, tools, skills, reusable, *, draft=False, single_delivery=False, remaining=None):
         self.tools, self.skills, self.reusable = tools, skills, reusable
         self.draft, self.remaining = draft, remaining
-        self.catalog = capability_catalog(tools, skills, reusable, draft=draft)
+        self.single_delivery = draft or single_delivery
+        self.catalog = capability_catalog(
+            tools, skills, reusable, draft=draft, single_delivery=single_delivery
+        )
         self.options = {c["id"]: c for c in self.catalog["capabilities"]}
 
     def canonical_id(self, key):
@@ -402,6 +461,8 @@ class TaskAdapter(PlanAdapter):
 
     def details(self, option):
         """Publish contracts and granted dependencies. Internal code, file paths and credentials stay out."""
+        if not option.get("available", True):
+            return {"id": option["id"], "status": "UNAVAILABLE", "reason": option["unavailable_reason"]}
         selected = set(option.get("tool_ids", [])) | set(option.get("required_tools", []))
         skills = [
             {
@@ -445,19 +506,31 @@ class TaskAdapter(PlanAdapter):
         return {
             **{
                 k: option[k]
-                for k in ("id", "agent_id", "agent_version", "version", "description")
+                for k in (
+                    "id",
+                    "agent_id",
+                    "agent_version",
+                    "version",
+                    "description",
+                    "instructions",
+                    "input_types",
+                    "member_methods",
+                    "limited_method",
+                )
                 if k in option
             },
             "status": "AVAILABLE",
             "effective_runtime": "published_skill"
             if self.draft
-            else "evaluated_agent"
+            else "published_analysis_method"
+            if option.get("specialist")
+            else "published_agent"
             if bound
             else "task_agent",
             "tool_details": tools,
             "skills": skills,
             "permissions": {
-                "external_tools": False,
+                "external_tools": any(t["id"] in selected and t.get("external") for t in self.tools),
                 "fixed_binding": bound,
                 "inputs": "authorized_task_sources_and_prior_outputs",
             },
@@ -474,6 +547,8 @@ class TaskAdapter(PlanAdapter):
         return {
             "id": node["id"],
             "depends_on": list(dict.fromkeys([*node["depends_on"], *incoming])),
+            "inputs": node["inputs"],
+            "outputs": node["outputs"],
             "label": node["description"],
             "instructions": node["method"],
             "input_description": "；".join(inputs) or "任务目标和交付要求",
@@ -485,26 +560,38 @@ class TaskAdapter(PlanAdapter):
         }
 
     def _translate(self, plan):
-        delivery = plan["deliveries"][0]["node"]
         raw = ExecutionPlan.model_validate(
             {
                 "steps": [self._step(node) for node in plan["nodes"]],
                 "rationale": plan.get("rationale") or "按照任务的资料依赖和交付要求安排步骤。",
-                "delivery_node": delivery,
+                "deliveries": plan["deliveries"],
                 "missing_data": plan.get("missing_data", []),
             }
-        ).model_dump()
+        ).model_dump(exclude_none=True)
+        raw.update(delivery_fields(raw["deliveries"]))
         executable, changes, errors = normalize_plan(raw, self.tools, self.skills, self.reusable)
-        if any(d["node"] != delivery for d in plan["deliveries"]):
-            errors.append({"code": "multiple_delivery_nodes", "message": "平台需要一个汇总节点交付所有成果"})
+        if self.single_delivery and (
+            len(raw["deliveries"]) != 1
+            or any(
+                len(step["outputs"]) != 1
+                for step in raw["steps"]
+                if self.draft or step["id"] == raw.get("delivery_node")
+            )
+        ):
+            errors.append(
+                {"code": "downstream_delivery", "message": "此下游接口约定由一个节点返回一份结构化结果"}
+            )
         if self.draft and executable["missing_data"]:
             errors.append({"code": "draft_inputs", "message": "草稿的资料由执行时提供"})
-        if self.remaining is not None and len(executable["steps"]) + 1 > self.remaining():
+        calls = sum(
+            len(self.options[n["capability_id"]].get("member_methods", [])) or 1 for n in plan["nodes"]
+        )
+        if self.remaining is not None and calls + 1 > self.remaining():
             errors.append(
                 {"code": "plan_request_limit", "message": "请合并可合并的步骤，保留独立审核所需的请求次数"}
             )
         for node, step in zip(plan["nodes"], raw["steps"], strict=True):
-            if "reuse_agent_id" in node and node["reuse_agent_id"] != step["reuse_agent_id"]:
+            if "reuse_agent_id" in node and node["reuse_agent_id"] != step.get("reuse_agent_id"):
                 errors.append({"code": "AGENT_SELECTION_MISMATCH", "message": "不可指定目录之外的智能体"})
             if node["id"] == "input":
                 errors.append({"code": "reserved_id", "message": "input 是资料入口，不能作为步骤编号"})

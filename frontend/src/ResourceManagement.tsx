@@ -27,6 +27,7 @@ type Resources = {
     provider: string;
     context_tokens: number;
     output_tokens: number;
+    reasoning_output_tokens?: number;
   };
   host: { logical_cpu: number | null; host_ram_mib: number | null } | null;
   active_tasks: number;
@@ -318,7 +319,12 @@ export default function ResourceManagement({
                   [
                     ["同机模型请求并发上限", current.policy.model_slots],
                     ["单次上下文窗口", current.policy.context_tokens],
-                    ["单次输出硬上限", current.policy.output_tokens],
+                    ["常规请求输出硬上限", current.policy.output_tokens],
+                    [
+                      "深度思考与回答合计硬上限",
+                      current.policy.reasoning_output_tokens ??
+                        current.policy.output_tokens,
+                    ],
                     ["本地处理任务数", current.local.tasks],
                   ] as const
                 ).map(([label, value]) => (

@@ -1,5 +1,62 @@
 {
   "$defs": {
+    "Delivery": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "node": {
+          "title": "Node",
+          "type": "string"
+        },
+        "output": {
+          "title": "Output",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "node",
+        "output"
+      ],
+      "title": "Delivery",
+      "type": "object"
+    },
+    "InputBinding": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "PUBLIC",
+            "NODE"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "source": {
+          "title": "Source",
+          "type": "string"
+        },
+        "output": {
+          "title": "Output",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "source",
+        "output"
+      ],
+      "title": "InputBinding",
+      "type": "object"
+    },
     "PlanningStep": {
       "additionalProperties": false,
       "properties": {
@@ -22,7 +79,7 @@
               "items": {
                 "type": "string"
               },
-              "maxItems": 20,
+              "maxItems": 31,
               "type": "array"
             },
             {
@@ -32,15 +89,27 @@
           "default": null,
           "title": "Depends On"
         },
+        "inputs": {
+          "items": {
+            "$ref": "#/$defs/InputBinding"
+          },
+          "title": "Inputs",
+          "type": "array"
+        },
+        "outputs": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Outputs",
+          "type": "object"
+        },
         "input_description": {
           "default": "",
-          "maxLength": 500,
           "title": "Input Description",
           "type": "string"
         },
         "output_description": {
           "default": "",
-          "maxLength": 500,
           "title": "Output Description",
           "type": "string"
         },
@@ -60,7 +129,7 @@
           "items": {
             "type": "string"
           },
-          "maxItems": 16,
+          "maxItems": 48,
           "title": "Tool Ids",
           "type": "array"
         },
@@ -68,7 +137,7 @@
           "items": {
             "type": "string"
           },
-          "maxItems": 5,
+          "maxItems": 12,
           "title": "Skill Ids",
           "type": "array"
         },
@@ -116,7 +185,7 @@
       "items": {
         "$ref": "#/$defs/PlanningStep"
       },
-      "maxItems": 16,
+      "maxItems": 32,
       "minItems": 1,
       "title": "Steps",
       "type": "array"
@@ -132,6 +201,13 @@
       ],
       "default": null,
       "title": "Delivery Node"
+    },
+    "deliveries": {
+      "items": {
+        "$ref": "#/$defs/Delivery"
+      },
+      "title": "Deliveries",
+      "type": "array"
     },
     "missing_data": {
       "items": {

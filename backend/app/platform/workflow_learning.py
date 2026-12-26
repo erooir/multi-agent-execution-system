@@ -1,7 +1,7 @@
 """Reusable workflow publications and non-content-bearing repair experience."""
 
 from . import service as s
-from .tool_registry import validate_frozen
+from .tool_registry import granted_bindings, validate_frozen
 
 # Only platform-defined checks can cross a task boundary. Never copy free-form model
 # corrections, source snippets, task goals, figures or file names into a later prompt.
@@ -16,11 +16,32 @@ REPAIR_GUIDANCE = {
 }
 
 
+def _source_type(asset):
+    return (str(asset.get("modality", "")), str(asset.get("media_type", "")).lower())
+
+
 def input_shape(task):
-    return sorted(
-        (str(a.get("modality", "")), str(a.get("media_type", "")).lower())
-        for a in task["snapshot"].get("inputs", [])
-    )
+    return sorted(_source_type(a) for a in task["snapshot"].get("inputs", []))
+
+
+def source_slots(inputs):
+    """Use type and occurrence, never a previous task's source identifier, in a publication."""
+    counts, by_slot = {}, {}
+    for asset in inputs:
+        kind = _source_type(asset)
+        counts[kind] = counts.get(kind, 0) + 1
+        by_slot[s.digest([kind, counts[kind]])] = asset["id"]
+    return by_slot
+
+
+def bind_sources(nodes, inputs):
+    slots = source_slots(inputs)
+    for node in nodes:
+        for binding in node.get("inputs", []):
+            if binding["kind"] == "PUBLIC":
+                if binding["source"] not in slots:
+                    s.fail("sample_inputs_mismatch", "本次资料的类型或数量与流程分工不匹配，请更换样本", 422)
+                binding["source"] = slots[binding["source"]]
 
 
 def match_key(task):
@@ -140,6 +161,36 @@ def retain_qualifications(tx, project_id, actor):
             )
 
 
+def published_role(tx, ref, *, lock=False):
+    aid, version = ref["agent_id"], ref["version"]
+    head = tx.get("agents", aid, for_update=lock)
+    pin = tx.get("agent_versions", f"{aid}:{version}")
+    if (
+        not head
+        or not pin
+        or head["status"] != "published"
+        or head["current_version"] != version
+        or pin["agent_id"] != aid
+        or pin["version"] != version
+        or pin.get("checksum") != ref["checksum"]
+        or any(a.get("project_id") != s.library.LIBRARY_ID or a.get("task_case_id") for a in (head, pin))
+    ):
+        return None
+    if owner := pin.get("candidate_id"):
+        previous = publication(tx, owner, lock=lock)
+        if not previous or not any(a["id"] == aid for a in previous["agents"]):
+            return None
+    try:
+        team = s.analysis_team(tx, pin)
+        if ref.get("limited_method"):
+            bound = granted_bindings(team[0][1], ref)
+            bound["limited_method"] = ref["limited_method"]
+            team[0] = ("", bound)
+        return team
+    except ValueError:
+        return None
+
+
 def publication(tx, cid, *, lock=False):
     """Return only the evaluated pins and neutral checks, never the source question or examples."""
     candidate = tx.get("agent_candidates", cid, for_update=lock)
@@ -166,6 +217,14 @@ def publication(tx, cid, *, lock=False):
     agents = []
     for node in flow["nodes"]:
         aid = node["agent_id"]
+        if ref := node.get("published_ref"):
+            if ref["agent_id"] != aid or ref["version"] != node["agent_version"]:
+                return None
+            team = published_role(tx, ref, lock=lock)
+            if not team:
+                return None
+            agents.append(team[0][1])
+            continue
         current = tx.get("agents", aid)
         version = tx.get("agent_versions", f"{aid}:{node['agent_version']}")
         if (
@@ -215,15 +274,22 @@ def prior_experience(tx, task, ready_tools, ready_skills):
     return list(agents.values()), lessons, match
 
 
-def reused_plan(item):
-    return {
+def reused_plan(item, inputs=()):
+    from copy import deepcopy
+
+    flow = item["flow"]
+    plan = {
         "rationale": "任务目标、验收配置和资料格式与已评测流程匹配；使用已发布版本处理本次输入。",
         "missing_data": [],
-        "delivery_node": item["flow"].get("delivery_node") or item["flow"]["nodes"][-1]["id"],
+        **(
+            {k: flow[k] for k in ("deliveries", "delivery_node") if k in flow}
+            or {"delivery_node": flow["nodes"][-1]["id"]}
+        ),
         "steps": [
             {
                 "id": node["id"],
                 "depends_on": node.get("depends_on", []),
+                **{k: deepcopy(node[k]) for k in ("inputs", "outputs") if k in node},
                 "label": node["label"],
                 "instructions": agent["instructions"],
                 "reuse_agent_id": agent["id"],
@@ -234,6 +300,8 @@ def reused_plan(item):
             for node, agent in zip(item["flow"]["nodes"], item["agents"], strict=True)
         ],
     }
+    bind_sources(plan["steps"], inputs)
+    return plan
 
 
 def frozen_components(agent):

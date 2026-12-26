@@ -30,6 +30,8 @@ def planning_record(journal, selected_hash=None):
     activity = []
     for event in journal["events"]:
         step = {k: event[k] for k in ("turn", "tool", "revision", "status")}
+        if "file_read" in event:
+            step["file_read"] = event["file_read"]
         if run := executions.get(f"main/{event['turn'] - 1}"):
             step["run"] = run["run"]
         issues = [e["code"] for e in event.get("checks", []) if e["severity"] == "ERROR"]
@@ -52,6 +54,8 @@ def planning_record(journal, selected_hash=None):
         )
     return {
         "calls": journal["calls"],
+        "expanded": journal.get("expanded", False),
+        "stop_reason": journal.get("stop_reason"),
         "runs": len(executions),
         "source_reads": len(state["observations"]),
         "advice_received": sum(e["tool"] == "consult" and e["status"] == "ADVICE" for e in activity),
@@ -85,8 +89,12 @@ def retained_observations(records):
                 "length": len(content) if isinstance(content, (str, list)) else 0,
                 "unit": "characters" if "text" in row else "rows",
             }
-            if "table" in row:
-                ref["table"] = row["table"]
+            for field in ("table", "path", "directory", "source_start", "query"):
+                if field in row:
+                    ref[field] = row[field]
+            for field in ("entries", "matches"):
+                if field in row:
+                    ref.update(length=len(row[field]), unit=field)
             index.setdefault(digest(ref), ref)
         key = digest(row)
         unique.pop(key, None)

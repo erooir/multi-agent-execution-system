@@ -15,8 +15,8 @@ from ..planning import construct
 from ..planning.actions import ToolError
 from ..planning.graph import review_graph
 from ..planning.sandbox import PlanningUnavailable
+from ..tool_registry import analysis_grant, freeze_step, validate_frozen
 from ..tool_registry import catalog as tool_catalog
-from ..tool_registry import freeze_bindings, validate_frozen
 from .contracts import Item, Key, Strict
 
 
@@ -94,18 +94,6 @@ class Draft(Strict):
     )
 
 
-def _task_type(agent):
-    # The enclosing task is autonomous, but the node must run under its own published grant.
-    return next(
-        (
-            kind
-            for kind in ("autonomous_analysis", "text_analysis", "source_summary")
-            if kind in agent.get("capabilities", []) and kind in agent.get("tool_ids", [])
-        ),
-        None,
-    )
-
-
 def _allowed(agent):
     return (
         agent.get("status") == "published"
@@ -114,7 +102,7 @@ def _allowed(agent):
         and agent.get("execution_strategy") == "tool_agent"
         and agent.get("structure") == "atomic"
         and not agent.get("case_role")
-        and _task_type(agent) is not None
+        and analysis_grant(agent) is not None
     )
 
 
@@ -515,21 +503,6 @@ def fetch(tx, workflow_id, user, version=None, with_skills=False, project_id=Non
     return _saved(row, registered or project_id, skills)
 
 
-def freeze_step(version, step):
-    """Scope a pinned publication to one node, without changing or republishing the agent."""
-    frozen = {
-        **version,
-        "id": version["agent_id"],
-        "v1_node_id": step["id"],
-        "instructions": f"{version.get('instructions', '')}\n本流程节点要求：{step['instructions']}",
-        "tool_refs": [r for r in version["tool_refs"] if r["tool_id"] in step["tool_ids"]],
-        "skill_refs": [r for r in version["skill_refs"] if r["skill_id"] in step["skill_ids"]],
-    }
-    # Resolve against the publication itself, never today's catalog or a different agent.
-    frozen["runtime_bindings"] = freeze_bindings(frozen, catalogue=version["runtime_bindings"])
-    return frozen
-
-
 def prepare_template(tx, project_id, user, config, assets):
     s.project_access(project_id, user, repository=tx)
     _, row = _read_template(tx, config["workflow_id"], user, config["workflow_version"])
@@ -589,7 +562,7 @@ def compile_plan(tx, graph, assets, *, versions=None):
                 "label": node.label,
                 "agent_id": node.agent_id,
                 "agent_version": node.agent_version,
-                "task_type": _task_type(agent),
+                "task_type": analysis_grant(agent),
                 "instructions": node.instructions,
                 "input_description": "冻结来源与前驱产物",
                 "output_description": "包含证据引用的分析",

@@ -696,7 +696,7 @@ def agent_action(agent_id, action, user, repository=None):
 
 
 def order_workflow_nodes(nodes):
-    """Check common DAG constraints. Only planned flows require a single delivery node."""
+    """Check common DAG constraints, independently of which results are deliverable."""
     ids = {n["id"] for n in nodes}
     if len(ids) != len(nodes):
         return [], [{"code": "duplicate_node_id", "message": "节点 ID 必须唯一"}]
@@ -993,6 +993,65 @@ def _freeze_agents(tx, refs, project_id):
     for ref in refs:
         freeze(ref["agent_id"], ref["agent_version"])
     return list(result.values())
+
+
+def analysis_team(tx, role):
+    """Resolve one published method and its ordered members under the enclosing grant."""
+    from .task_case_contracts import MAX_AUTONOMOUS_REQUESTS
+    from .tool_registry import analysis_grant
+
+    grant = analysis_grant(role)
+    if (
+        role.get("edition_case_id")
+        and role.get("case_role") == "analyze"
+        and "case_analysis" in role.get("capabilities", [])
+        and "case_analysis" in role.get("tool_ids", [])
+    ):
+        grant = "case_analysis"
+    if not grant or role.get("model_policy") != "cloud":
+        raise ValueError("仅适用于指定的处理方式或场景")
+    team = []
+    workers = 0
+
+    def visit(agent, suffix, ancestors):
+        nonlocal workers
+        aid = agent["agent_id"]
+        if agent.get("structure") != "composite":
+            workers += 1
+            if workers >= MAX_AUTONOMOUS_REQUESTS:
+                raise ValueError("组合成员所需请求已超出整项任务的上限")
+        if (
+            aid in ancestors
+            or len(ancestors) > 4
+            or agent.get("task_case_id")
+            or agent.get("project_id") != library.LIBRARY_ID
+            or agent.get("model_policy") != "cloud"
+            or grant not in agent.get("capabilities", [])
+            or grant not in agent.get("tool_ids", [])
+        ):
+            raise ValueError("成员不支持此任务或超出已发布的授权范围")
+        if agent.get("structure") == "composite" and not agent.get("members"):
+            raise ValueError("组合中没有已发布成员")
+        try:
+            validate_frozen(agent, tx)
+        except ValueError as exc:
+            raise ValueError("发布依赖已改变") from exc
+        team.append((suffix, {**agent, "id": aid, "analysis_grant": grant}))
+        for index, ref in enumerate(agent.get("members", [])):
+            head = tx.get("agents", ref["agent_id"])
+            child = tx.get("agent_versions", f"{ref['agent_id']}:{ref['version']}")
+            if (
+                not child
+                or not head
+                or head["status"] != "published"
+                or head.get("candidate_id")
+                or permissions(child) - permissions(agent)
+            ):
+                raise ValueError("组合成员或其授权已变化")
+            visit(child, f"{suffix}.{index}", ancestors | {aid})
+
+    visit(role, "", set())
+    return team
 
 
 def compatible_agent(tx, definition, body, inputs, version=None, boundary=None, depth=0):
